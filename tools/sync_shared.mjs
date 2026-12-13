@@ -12,6 +12,7 @@ const FILES = [
   "nhtsa-auditor.js",
   "provenance-guard.js",
   "vehicle-research.js",
+  "vin-evidence.js",
 ];
 const TARGETS = [
   path.join(ROOT, "site-concierge", "lib"),

@@ -15,6 +15,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { once } from "node:events";
 import http from "node:http";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 /**
  * Serves one site folder for local checks.
@@ -24,7 +25,7 @@ import path from "node:path";
  * It refuses paths outside the folder. With --log it writes one JSON line per request,
  * with header names and flags but no header values except Origin.
  */
-class SiteServer {
+export class SiteServer {
   /**
    * The policy for the coded-tool worker, from "Static hosting" in bundle_and_hosting.md.
    */
@@ -438,4 +439,6 @@ class SiteServer {
   }
 }
 
-process.exitCode = await SiteServer.main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await SiteServer.main(process.argv.slice(2));
+}

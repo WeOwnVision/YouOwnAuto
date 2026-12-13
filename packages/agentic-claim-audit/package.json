@@ -11,6 +11,7 @@
     "./dynamic-peer-resolver": "./src/dynamic-peer-resolver.js",
     "./nhtsa-auditor": "./src/nhtsa-auditor.js",
     "./provenance-guard": "./src/provenance-guard.js",
-    "./vehicle-research": "./src/vehicle-research.js"
+    "./vehicle-research": "./src/vehicle-research.js",
+    "./vin-evidence": "./src/vin-evidence.js"
   }
 }

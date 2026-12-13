@@ -6,6 +6,7 @@
   "description": "CarProof Research — two-origin Open Agentic Web vehicle model-year research site (NHTSA recalls, complaints, crash ratings, EPA MPG) with a cross-origin VIN audit node and ProvenanceGuard.",
   "scripts": {
     "sync": "node tools/sync_shared.mjs",
+    "start:buyer": "node tools/serve_buyer.mjs",
     "link:local": "node tools/link_origins.mjs --local",
     "link:prod": "node tools/link_origins.mjs",
     "start:concierge": "node tools/serve_site.mjs site-concierge --port 8080 --open-as 127.0.0.1",

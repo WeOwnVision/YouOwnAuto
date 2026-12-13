@@ -53,6 +53,7 @@ class BridgeActions {
         additionalProperties: false,
         required: ["items"],
         properties: {
+          scope: { type: "string", enum: ["full", "drivetrain"] },
           items: {
             type: "array",
             minItems: 1,
@@ -69,7 +70,7 @@ class BridgeActions {
           },
         },
       },
-      execute: (args) => NhtsaAuditor.batchAuditVins(args.items || []),
+      execute: (args) => NhtsaAuditor.batchAuditVins(args.items || [], { driveOnly: args.scope === "drivetrain" }),
     });
   }
 }

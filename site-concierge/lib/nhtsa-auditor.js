@@ -157,6 +157,13 @@ export class NhtsaAuditor {
     }
 
     const decoded = ClaimDiffEngine.extractVpicSummary(vpicRow);
+    if (decoded.vin.trim().toUpperCase() !== vin || decoded.errorCode !== "0") {
+      return { ok: false, reason: "vPIC did not return a clean decode of the requested VIN.", field: "vin" };
+    }
+    if (opts.driveOnly) {
+      return { ok: true, vin, decoded, source: vpicUrl, at: new Date().toISOString(),
+        claimDiff: ClaimDiffEngine.diffVehicleClaims(claimed, decoded) };
+    }
     const research = await VehicleResearch.researchModel(
       { make: decoded.make, model: decoded.model, year: decoded.year },
       { fetchImpl: opts.fetchImpl, onTrace }
@@ -214,6 +221,7 @@ export class NhtsaAuditor {
         if (!full.ok) {
           return { ok: false, vin: item.vin || "", reason: full.reason };
         }
+        if (opts.driveOnly) return full;
         return {
           ok: true,
           vin: full.vin,
@@ -271,7 +279,8 @@ export class NhtsaAuditor {
     return {
       ok: true,
       count: audits.length,
-      scope: "Recalls and complaints cover each whole model year, not the specific VIN.",
+      scope: opts.driveOnly ? "vPIC vehicle identity and drivetrain only." :
+        "Recalls and complaints cover each whole model year, not the specific VIN.",
       audits,
     };
   }

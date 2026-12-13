@@ -1,6 +1,21 @@
 # CarProof Research (Two-Origin Open Agentic Web Architecture)
 
-A zero-backend, browser-executed Open Agentic Web site for researching vehicle model years, built for Vercel deployment and the **Cognizant Open Agentic Web Challenge**, with reusable MIT-licensed infrastructure (`packages/agentic-claim-audit/`). It has no listings and no prices: pick a brand, model and year and read public NHTSA and EPA data.
+A browser-executed Open Agentic Web site for researching vehicle model years, built for Vercel deployment and the **Cognizant Open Agentic Web Challenge**, with reusable MIT-licensed infrastructure (`packages/agentic-claim-audit/`). Pick a brand, model and year to read public NHTSA and EPA data. Buyer check adds an optional sample inventory and a dealer connector.
+
+## Buyer check
+
+The hosted buyer defaults to Qwen 3.8 Flash (`qwen/qwen3.8-flash`) when server-side models are enabled. The standalone preview starts with local rules. Select Qwen 3.8 Flash to run it with your own OpenRouter key. No model call occurs until you start a check.
+
+Run `npm run start:buyer` with Node 24. Open [Buyer check](http://127.0.0.1:8080/buyer.html). This starts the main site, the independent VIN audit site on port 8081 and a sample dealer on port 8082. Run `npm test` for the offline tests. The two static sites can also run without this launcher. They include the same sample dealer in memory. Deploy both sites together for the new drivetrain scope.
+
+1. Try **Local rules** with **Sample data**. The buyer needs AWD and has a strict $22,000 ceiling. The sample dealer supplies a VIN transcription, a badge or no documents. The app does no OCR and contacts no real seller in these three scenarios.
+2. Select **Live NHTSA** for real vPIC lookups. Listing prices, dealer replies and VINs in the sample scenarios remain examples. Review the consent notice. The buyer can authorize a different VIN separately. The audit site processes up to five numbers per batch. Retries only cover missing responses. A 4WD category alone leaves AWD unresolved.
+3. Optionally choose a model and enter your OpenRouter key for this run. The static client sends the key directly to OpenRouter and does not persist it. The model sees a structured summary without VINs. Calls can incur charges. A host application can instead supply its own server-side decision function to `startBuyerDemo` in `tools/serve_buyer.mjs`.
+4. Use **Save receipts** to inspect both VINs, source records and model decisions. The SHA-256 digest checks consistency against the search and receipts. It is not a digital signature.
+
+### Connecting a dealer
+
+The optional dealer URL uses HTTPS or local HTTP. Provide CORS access to the buyer origin. The read-only extension expects `agent-manifest.json` with `actions.agentTools` and `actions.read` mapping each tool name to a same-directory JSON POST endpoint. The required `search_listings` receives `{"bodyStyle":"SUV"}` and returns `{ok, results, truncated}`. The optional `request_evidence` receives `{id, document}` and returns `{ok, id, type, transcription?}`. See [the working sample](site-concierge/buyer/demo.js) for listing fields and responses. Only the selected dealer receives these queries.
 
 ## Architecture (1 Repo → 2 Vercel Static Projects)
 

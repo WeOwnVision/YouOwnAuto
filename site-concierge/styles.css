@@ -396,6 +396,7 @@ body > dialog button { margin-right: 8px; }
   .picker-row select { flex: 1 1 160px; }
 }
 @media (max-width: 760px) {
+  .topbar-inner .model-back { display: none; }
   .container { padding: 0 16px; }
   .topbar-inner { gap: 12px; padding: 0 16px; }
   .brandmark span { display: none; }
@@ -406,6 +407,12 @@ body > dialog button { margin-right: 8px; }
   .model-info h1 { font-size: 34px; }
   .assistant-review dl { grid-template-columns: 1fr; gap: 0; }
   .assistant-review dd { margin-bottom: 8px; }
+}
+@media (max-width: 460px) {
+  .topbar .topbar-inner { gap: 8px; padding: 0 10px; }
+  .site-nav { gap: 0; }
+  .site-nav a { font-size: 12px; white-space: nowrap; padding: 6px 5px; }
+  .topbar .brandmark { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .agent-dot::after { animation: none; }

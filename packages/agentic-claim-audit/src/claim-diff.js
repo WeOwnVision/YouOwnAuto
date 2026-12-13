@@ -6,6 +6,8 @@
  * vPIC, Recalls, and Consumer Complaints records without relying on LLM guesswork.
  */
 
+import { compareAwd } from "./vin-evidence.js";
+
 export class ClaimDiffEngine {
   /**
    * Normalize drivetrain strings across dealer listings and NHTSA vPIC DriveType values.
@@ -285,6 +287,8 @@ export class ClaimDiffEngine {
       const dDrive = ClaimDiffEngine.normalizeDrivetrain(d.drivetrain);
       if (!dDrive) {
         addField("drivetrain", "Drivetrain", c.drivetrain, null, "unverified", "NHTSA vPIC does not specify DriveType for this VIN.");
+      } else if (String(c.drivetrain).trim().toUpperCase() === "AWD" && compareAwd(d.drivetrain) === "unclear") {
+        addField("drivetrain", "Drivetrain", c.drivetrain, d.drivetrain, "unverified", "This drive category does not explicitly confirm AWD.");
       } else if (cDrive === dDrive) {
         addField("drivetrain", "Drivetrain", c.drivetrain, d.drivetrain, "verified", `Both normalize to ${dDrive}.`);
       } else {
