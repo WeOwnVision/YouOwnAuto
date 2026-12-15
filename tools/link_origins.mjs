@@ -11,6 +11,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { PartnerCheck } from "./check_partner.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONCIERGE_DIR = path.join(ROOT, "site-concierge");
@@ -34,6 +35,21 @@ if (parsed.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].include
 const auditNodeOrigin = parsed.origin;
 const auditNodePageUrl = `${auditNodeOrigin}/`;
 const auditNodeNetworkUrl = `${auditNodeOrigin}/carproof_audit_node`;
+
+// Check the deployed partner from the actual caller before changing any files.
+if (process.argv.includes("--origin")) {
+  const caller = new URL(process.argv[process.argv.indexOf("--origin")+1]);
+  const production = u => u.protocol==="https:" && !PartnerCheck.LOOPBACK_HOSTS.includes(u.hostname)
+    && !u.username && !u.password && !u.search && !u.hash && u.pathname==="/";
+  if (!production(parsed) || !production(caller) || caller.origin===auditNodeOrigin)
+    throw Error("Provide two distinct public HTTPS origins for the release check.");
+  const status = await PartnerCheck.main([auditNodeNetworkUrl,"--origin",caller.origin],fetch,console.log);
+  if (status) throw Error("The audit partner check failed. The project is unchanged.");
+  const response=await fetch(auditNodeOrigin+"/agent-manifest.json",{redirect:"error",signal:AbortSignal.timeout(15000)});
+  const manifest=await response.json();
+  if (!["compare_drivetrain","batch_audit_vins"].every(tool=>manifest.actions?.agentTools?.includes(tool)))
+    throw Error("The deployed audit partner needs the drivetrain actions. The project is unchanged.");
+}
 
 // 1. Write site-concierge/lib/origins.config.js
 const originsSource = `// Generated/updated by tools/link_origins.mjs so .hocon, agent-manifest.json,

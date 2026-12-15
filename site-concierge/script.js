@@ -6,6 +6,7 @@ import { NhtsaAuditor } from "./lib/nhtsa-auditor.js";
 import { ORIGINS } from "./lib/origins.config.js";
 import { OfflineStore } from "./lib/store.js";
 import { VehicleResearch } from "./lib/vehicle-research.js";
+import { EnginePicker, matchesEngine } from "./lib/engine-options.js";
 import { VinScanner } from "./lib/vin-scanner.js";
 
 const FORMAT_CURRENCY = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -707,6 +708,9 @@ export class CarProofResearchPage {
       this.selection = { ...this.selection, year: v ? Number(v) : null };
       this.renderPicker();
     });
+    this.on("engine-select", "change", () => {
+      if (this.current?.kind === "model" && reportKey(this.current.report.vehicle) === reportKey(this.selection)) this.renderReport();
+    });
     this.on("research-btn", "click", () => void this.researchFromPicker());
     this.on("open-input-form", "submit", (event) => {
       event.preventDefault();
@@ -1231,6 +1235,11 @@ export class CarProofResearchPage {
       yearSel.value = entry && year && entry.years.includes(year) ? String(year) : "";
     }
     if (btn) btn.disabled = !(make && model && year);
+    const engineSel = this.el("engine-select");
+    if (engineSel) {
+      this.enginePicker ??= new EnginePicker(engineSel);
+      void this.enginePicker.update(this.selection);
+    }
     if (errorText) this.setPickerFeedback(errorText);
   }
 
@@ -1265,13 +1274,20 @@ export class CarProofResearchPage {
     const r = this.current.report;
     if (heading) heading.textContent = this.vehicleLabel(r.vehicle);
     const photo = this.reportPhoto(r.vehicle);
+    const engine = this.enginePicker?.selected(r.vehicle);
+    const specs = engine && r.specs ? {
+      ...r.specs, powertrains: (r.specs.powertrains || []).filter(row => matchesEngine(engine, row))
+    } : r.specs;
+    const variants = r.fuelEconomy?.variants;
+    const fuel = engine ? variants?.filter(row => matchesEngine(engine, row)) : variants;
     const nodes = [
       ...(photo ? [photo] : []),
       this.concernBlock(r.concern),
       this.reportActions(r.vehicle),
-      this.specsSection(r.specs),
+      ...(engine ? [this.node("p", "muted", `Selected engine · ${engine.label}. Powertrain and fuel rows match available specifications. Recalls and complaints cover the full model year.`)] : []),
+      this.specsSection(specs),
       this.section("Crash-test ratings (NHTSA 5-Star)", this.safetyTable(r.safetyRatings?.variants)),
-      this.section("Fuel economy (EPA)", this.fuelTable(r.fuelEconomy?.variants)),
+      this.section("Fuel economy (EPA)", this.fuelTable(fuel)),
       this.section(`Recalls (${r.recallSummary.totalRecalls})`, this.recallList(r.recallSummary)),
       this.section(`Owner complaints (${FORMAT_INT.format(r.complaintSummary.totalComplaints)})`, this.complaintBlock(r.complaintSummary)),
     ];

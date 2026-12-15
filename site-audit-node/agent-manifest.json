@@ -73,7 +73,8 @@
     "bridge": "./bridge/action-bridge.html",
     "agentTools": [
       "audit_vin_live",
-      "batch_audit_vins"
+      "batch_audit_vins",
+      "compare_drivetrain"
     ]
   }
 }

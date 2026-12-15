@@ -1,6 +1,7 @@
 // Public read-only NHTSA audit tools shared with any Open Agentic Web site
 // (including site-concierge) via the hidden action-bridge iframe.
 import { NhtsaAuditor } from "../lib/nhtsa-auditor.js";
+import { driveLabel } from "../drive-label.js";
 
 const CLAIMED_SCHEMA = {
   type: "object",
@@ -22,6 +23,7 @@ class BridgeActions {
   static EVERY_SITE = ["*"];
 
   static registerActions(actions) {
+    actions.register({...driveLabel,availability:"bridge",callerOrigins:BridgeActions.EVERY_SITE});
     actions.register({
       name: "audit_vin_live",
       description:

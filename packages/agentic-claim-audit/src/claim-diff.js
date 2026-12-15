@@ -16,7 +16,7 @@ export class ClaimDiffEngine {
    * @returns {string}
    */
   static normalizeDrivetrain(value) {
-    const raw = String(value || "").trim().toLowerCase();
+    const raw = String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
     if (!raw) return "";
     if (/(awd|all[- ]?wheel|4wd|4x4|4-wheel|quattro|xdrive|4matic|symmetrical)/.test(raw)) {
       return "AWD/4WD";
@@ -287,7 +287,7 @@ export class ClaimDiffEngine {
       const dDrive = ClaimDiffEngine.normalizeDrivetrain(d.drivetrain);
       if (!dDrive) {
         addField("drivetrain", "Drivetrain", c.drivetrain, null, "unverified", "NHTSA vPIC does not specify DriveType for this VIN.");
-      } else if (String(c.drivetrain).trim().toUpperCase() === "AWD" && compareAwd(d.drivetrain) === "unclear") {
+      } else if (compareAwd(c.drivetrain) === "confirmed" && compareAwd(d.drivetrain) === "unclear") {
         addField("drivetrain", "Drivetrain", c.drivetrain, d.drivetrain, "unverified", "This drive category does not explicitly confirm AWD.");
       } else if (cDrive === dDrive) {
         addField("drivetrain", "Drivetrain", c.drivetrain, d.drivetrain, "verified", `Both normalize to ${dDrive}.`);

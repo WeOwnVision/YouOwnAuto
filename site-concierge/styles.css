@@ -390,10 +390,10 @@ body > dialog button { margin-right: 8px; }
   :root { --agent-w: 360px; }
 }
 @media (max-width: 1000px) {
-  .shell, .shell:has(> .agent-panel) { grid-template-columns: 1fr; }
+  .shell, .shell:has(> .agent-panel) { grid-template-columns: minmax(0, 1fr); }
   .agent-panel { position: static; height: auto; border-left: 0; border-top: 1px solid var(--slate-line); }
-  .workspace-layout, .model-hero { grid-template-columns: 1fr; }
-  .picker-row select { flex: 1 1 160px; }
+  .workspace-layout, .model-hero { grid-template-columns: minmax(0, 1fr); }
+  .picker-row select { flex: 1 1 160px; max-width: 100%; }
 }
 @media (max-width: 760px) {
   .topbar-inner .model-back { display: none; }
@@ -409,6 +409,7 @@ body > dialog button { margin-right: 8px; }
   .assistant-review dd { margin-bottom: 8px; }
 }
 @media (max-width: 460px) {
+  .specs-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; overflow-wrap: anywhere; }
   .topbar .topbar-inner { gap: 8px; padding: 0 10px; }
   .site-nav { gap: 0; }
   .site-nav a { font-size: 12px; white-space: nowrap; padding: 6px 5px; }
@@ -417,3 +418,12 @@ body > dialog button { margin-right: 8px; }
 @media (prefers-reduced-motion: reduce) {
   .agent-dot::after { animation: none; }
 }
+
+/* Keep the last row and keyboard focus clear of the floating buyer control. */
+html:has(#buyer-dock) { scroll-padding-bottom: 96px; }
+body:has(#buyer-dock) { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+@media (max-width: 1000px) {
+  .model-page #buyer-dock { --buyer-bottom: calc(62px + env(safe-area-inset-bottom)); }
+  html:has(.model-page #buyer-dock) { scroll-padding-bottom: 136px; }
+}
+@media print { #buyer-dock { display: none; } }

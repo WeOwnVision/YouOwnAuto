@@ -1,4 +1,4 @@
-export const prompt = "I would drive three hours to see the Rogue in Cleveland. AWD is essential. If you cannot verify it, find another SUV under $22,000.";
+export const prompt = "Check the selected vehicle before I travel. AWD is essential. If you cannot verify it, find another SUV under $22,000.";
 export const budget = 22000;
 export const defaultModel = "qwen/qwen3.8-flash";
 export const models = {
@@ -9,17 +9,18 @@ export const models = {
 };
 
 // The local demo uses these explicit rules. API errors never switch to this policy.
-export function localDecision({allowed,candidates}) {
+export function localDecision({allowed,candidates,bodyStyle="SUV",requireAwd=true,underUsd=budget}) {
   const options = [
-    ["search","Compare seller AWD claims for SUVs below the budget."],
-    ["shortlist","The VIN record matches the vehicle and explicitly lists AWD."],
+    ["search","Compare listings against the buyer’s preferences."],
+    ["shortlist",requireAwd?"The VIN record matches the vehicle and explicitly lists AWD.":"The vehicle identity matches the VIN record."],
     ["verify","The VIN differs from the listing. Request consent to check the new number."],
     ["vin_photo","Compare the number on the vehicle with the one on the listing."],
-    ["alternatives","The Rogue lacks AWD evidence. Compare the remaining SUVs."],
+    ["badge_photo","Request a clear picture of the drivetrain badge."],
+    ["alternatives","The vehicle lacks AWD evidence. Compare the remaining vehicles."],
     [candidates?.length ? "choose_1" : "", "Consider the lowest price among the best supported candidates."],
     ["review","Request additional evidence tied to this vehicle."],
     ["stop","There is no reliable choice yet."]
   ];
   const [action,reason] = options.find(([key])=>allowed.includes(key));
-  return {action,reason,required:["AWD","SUV","budget"],flexible:["model","city"]};
+  return {action,reason,required:[requireAwd && "AWD",bodyStyle,underUsd && "budget"].filter(Boolean),flexible:["model","city"]};
 }

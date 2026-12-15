@@ -1,0 +1,142 @@
+#guide {
+  position: fixed; inset: auto 0 var(--edge); margin: auto; z-index: 99;
+  width: min(600px, calc(100% - 32px)); max-height: calc(100dvh - var(--edge) - 12px);
+  display: flex; flex-direction: column; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 30px;
+  box-shadow: 0 5px 26px #10131729, 0 1px 4px #10131712;
+}
+#guide.expanded { border-radius: 20px; box-shadow: 0 16px 60px #10131740, 0 2px 6px #1013171a; }
+#guide button { font: 500 13px var(--font-sans); }
+#guide button:disabled { opacity: .55; cursor: default; }
+#guide button:focus-visible, #guide a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#guide .icon-button, #sendChat, .guide-logo {
+  display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px;
+  border: 0; color: var(--ink); background: transparent; border-radius: 50%;
+}
+#composer { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 8px 9px; margin: 0; }
+.expanded #composer { background: #f6f5f2; margin: 0 12px 12px; padding: 6px; border-radius: 22px; }
+#guide #attach { background: #f2f1ee; margin: 1px; }
+#guide .icon-button:hover, #guide #attach:hover, #guide #attach[aria-expanded=true] { background: #eae8e2; }
+#chatInput {
+  flex: 1; min-width: 0; display: block; background: transparent; border: 0;
+  box-shadow: none; outline: 0; resize: none; padding: 8px 2px; height: 38px; max-height: 92px;
+  color: var(--ink); font: 400 15px/22px var(--font-sans);
+}
+#chatInput::placeholder { color: #666970; opacity: 1; }
+#guide:focus-within:not(.expanded), #guide.expanded #composer:focus-within { box-shadow: 0 0 0 1.5px #c6c3bb; }
+#sendChat { background: var(--accent); color: white; height: 38px; width: 38px; }
+#sendChat:hover { background: var(--accent-hover); }
+#sendChat svg { stroke-width: 2.2; width: 21px; height: 21px; }
+#chatBody { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+.guide-header {
+  display: flex; align-items: center; gap: 8px; padding: 14px 16px 13px 20px;
+  border-bottom: 1px solid var(--line); flex-shrink: 0;
+}
+.guide-logo { width: 40px; height: 40px; border-radius: 13px; background: var(--obsidian); color: white; }
+.guide-logo svg { width: 25px; height: 25px; stroke-width: 1.6; }
+.guide-title { min-width: 0; margin-right: auto; }
+.guide-title h2 { font: 600 20px/1.15 var(--font-display); }
+#guide #chatModel {
+  width: auto; max-width: 100%; margin: 4px 0 0; padding: 1px 4px 1px 7px;
+  height: 26px; border-radius: 8px; border: 1px solid #e6e3de;
+  background: #f6f5f2; font: 500 12px var(--font-sans); cursor: pointer;
+}
+#guide #chatModel:hover { background: #ebe9e3; }
+#guide #chatModel:disabled { cursor: wait; }
+.answer-model { color: var(--ink-2); margin-bottom: 4px; font-size: 12px; display: block; }
+.guide-note { display: block; font-size: 12px; margin-top: 10px; color: var(--ink-2); }
+.guide-trace { margin-top: 9px; font-size: 12px; color: var(--ink-2); }
+.guide-trace summary { cursor: pointer; }
+.guide-trace div { padding: 4px 0; font: 11px/1.5 var(--font-mono); }
+#guide #tools { background: transparent; border: 1px solid var(--line); border-radius: 16px; padding: 6px 12px; font-size: 12px; white-space: nowrap; }
+#guide #tools:hover, #starters button:hover, .attachment-actions button:hover { background: var(--canvas); border-color: #c7c5be; }
+#transcript { overflow-y: auto; overscroll-behavior: contain; min-height: 76px; max-height: min(50dvh, 455px); padding: 18px 22px 6px; scrollbar-width: thin; }
+#transcript:has(#thread:not(:empty)) { height: min(50dvh,455px); }
+#welcome { padding: 10px 4px 12px; }
+#welcome h3 { margin: 0; font: 600 27px/1.15 var(--font-display); letter-spacing: -.025em; }
+#welcome p { margin: 10px 0 18px; max-width: 49ch; color: #555b62; font-size: 15px; line-height: 1.55; }
+#starters { display: flex; flex-wrap: wrap; gap: 7px; }
+#guide #starters button { padding: 8px 13px; border-radius: 24px; color: var(--ink); font-size: 13px; border: 1px solid var(--line); background: white; }
+#guide #starters button:hover { background: var(--canvas); }
+.bubble { overflow-wrap: anywhere; margin: 0 0 18px; font-size: 15px; line-height: 1.55; }
+.bubble p { white-space: pre-line; margin: 0; }
+.bubble.user { width: fit-content; max-width: 88%; margin-left: auto; padding: 10px 15px; background: var(--canvas); border-radius: 17px 17px 4px 17px; }
+.bubble.answer { padding-right: 10px; }
+.bubble .masked { color: var(--ink-2); display: block; font: 12px var(--font-mono); }
+.suggestion { padding: 13px 14px; border: 1px solid var(--line); margin-top: 10px; border-radius: 12px; }
+.suggestion-head { display: flex; align-items: center; gap: 8px; }
+.suggestion-head img { width: 25px; height: 22px; object-fit: contain; }
+.suggestion-head strong { font-size: 15px; font-weight: 650; }
+.suggestion-head a { font-size: 12px; margin-left: auto; white-space: nowrap; }
+.suggestion p { font-size: 14px; margin-top: 6px; }
+.suggestion p b { font-weight: 600; }
+.answer .follow-up { margin-top: 12px; }
+#guide .suggest-now { margin-top: 12px; padding: 8px 13px; border: 1px solid var(--line); border-radius: 22px; background: white; }
+#guide .suggest-now:hover { background: var(--canvas); }
+.answer:not(:last-child) .suggest-now,
+#guide:has(#staged:not([hidden]),#chatInput:not(:placeholder-shown),#sendChat:disabled) .suggest-now { display: none; }
+.compromise { color: #5f646a; }
+.chat-photos { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0; }
+.chat-photos img { width: min(130px,47%); height: 58px; object-fit: contain; background: #191b20; border-radius: 6px; }
+#working { display: flex; align-items: center; gap: 4px; padding: 4px 0 12px; color: var(--ink-2); font-size: 13px; }
+#working i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+#working span { margin-left: 5px; }
+@media (prefers-reduced-motion:no-preference) {
+  #working i { animation: guide-pulse 1s ease-in-out infinite; }
+  #working i:nth-child(2) { animation-delay: .15s; }
+  #working i:nth-child(3) { animation-delay: .3s; }
+  #thread > :last-child, #welcome { animation: reveal .18s ease-out; }
+}
+@keyframes guide-pulse { 50% { transform: translateY(-3px); opacity: .35; } }
+#attachBox, #vinApproval { margin: 4px 16px 6px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; }
+#attachBox, #guideAuth, #guideError, #staged, #privacy { flex: none; }
+.attach-head, .attach-footer, #numberBox, .approval-buttons { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+#guide #hideAttach { width: 27px; height: 27px; }
+.attachment-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 8px 0; }
+#guide .attachment-actions button { display: flex; align-items: center; justify-content: center; gap: 7px; background: var(--canvas); border: 0; border-radius: 8px; padding: 12px 4px; }
+#guide .attachment-actions button:hover { background: #ebe9e3; }
+#guide #demoPair { border: none; background: none; padding: 4px 0; font-size: 12px; text-decoration: underline; }
+#numberBox { margin: 8px 0; }
+#numberBox input { margin: 0; font-family: var(--font-mono); text-transform: uppercase; min-width: 0; }
+#vinApproval { border-color: var(--accent); margin: 10px 0; }
+#vinApproval p { font: 14px/1.5 var(--font-mono); overflow-wrap: anywhere; }
+#vinApproval small { display: block; margin: 10px 0; }
+.approval-buttons button { flex: 1; min-height: 36px; }
+#privacy { display: block; font-size: 11px; margin: 6px 20px 9px; color: var(--ink-2); }
+#guideError { color: var(--risk); margin: 6px 18px; font-size: 13px; overflow-wrap: anywhere; }
+#staged { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 16px; }
+#guide #staged button { display: flex; align-items: center; background: white; border: 1px solid var(--line); border-radius: 8px; gap: 6px; padding: 5px 8px; font-size: 12px; }
+#staged img { width: 38px; height: 28px; object-fit: cover; border-radius: 4px; }
+#staged b { font-size: 18px; line-height: 1; }
+#guideAuth { margin: 4px 20px; }
+.check-result { font-size: 13px; margin: 0 0 14px; background: var(--canvas); border-left: 3px solid var(--accent); padding: 10px 12px; overflow-wrap: anywhere; }
+@media (max-width:540px) {
+  #guide { width: calc(100% - 20px); }
+  .guide-header { gap: 5px; padding: 10px 8px 10px 12px; }
+  .guide-title h2 { font-size: 17px; }
+  .guide-logo { width: 34px; height: 34px; }
+  #guide #tools { font-size: 11px; padding: 5px 8px; }
+  #guide .icon-button { width: 32px; height: 32px; }
+  #guide #attach { margin-block: 3px; }
+  #transcript { padding: 13px 14px 6px; }
+  #composer { gap: 5px; padding: 6px 7px; }
+  #chatInput { font-size: 16px; }
+  #chatInput::placeholder { font-size: 13px; }
+  #welcome h3 { font-size: 24px; }
+  #welcome p { font-size: 14px; }
+  #guide .attachment-actions button { flex-direction: column; font-size: 12px; }
+  #attachBox { margin-inline: 9px; padding: 9px; }
+  #privacy { margin-inline: 15px; }
+  .attach-footer small { font-size: 10px; }
+  .bubble.answer { padding-right: 0; }
+}
+@media (max-width:425px) {
+  .guide-logo { display: none; }
+  .guide-title h2 { font-size: 16px; }
+  .attach-footer { flex-wrap: wrap; }
+}
+@media (max-width:350px) {
+  .guide-header { flex-wrap: wrap; }
+  .guide-title { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; }
+  #guide #tools { margin-right: auto; }
+}

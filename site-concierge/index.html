@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CarProof Research — Vehicle model research with an agentic assistant</title>
   <link rel="stylesheet" href="./styles.css" />
+  <script type="module" src="./buyer/page.js"></script>
   <link rel="stylesheet" href="./hero.css" />
   <!-- Hero first: the front car photo and the hero module load before the research app. -->
   <link rel="preload" as="image" type="image/webp" href="./assets/suv.webp" fetchpriority="high" />
@@ -20,7 +21,6 @@
       <nav class="site-nav" aria-label="Site sections">
         <a id="nav-research" href="#research" aria-current="page">Research</a>
         <a id="nav-models" href="#all-models">All models</a>
-        <a href="./buyer.html">Buyer check</a>
       </nav>
     </div>
   </header>
@@ -31,6 +31,7 @@
         <div class="hero-grid"></div>
         <div class="hero-light"></div>
       </div>
+      <div class="hero-intro">
       <div class="container hero-top">
         <div>
           <p class="eyebrow">Open Agentic Web · Public NHTSA &amp; EPA data · Runs in your browser</p>
@@ -58,7 +59,9 @@
         </div>
         <div id="segment-pills" class="segment-pills" role="group" aria-label="Body type"></div>
         <p id="podium-live" class="sr-only" role="status"></p>
-
+      </div>
+      </div>
+      <div class="container">
         <section class="hero-brands" aria-labelledby="hero-brands-heading">
           <div class="hero-brands-head">
             <h2 id="hero-brands-heading">Brands with SUVs</h2>
@@ -85,13 +88,15 @@
       </section>
 
       <section id="picker" class="panel-card" aria-labelledby="picker-heading">
-        <h2 id="picker-heading">2. Choose a model and year</h2>
+        <h2 id="picker-heading">2. Choose a model, year and engine</h2>
         <div class="picker-row">
           <p class="picker-brand">Brand: <strong id="selected-brand">No brand selected</strong></p>
           <label for="model-select" class="sr-only">Model</label>
           <select id="model-select" disabled></select>
           <label for="year-select" class="sr-only">Model year</label>
           <select id="year-select" disabled></select>
+          <label for="engine-select" class="sr-only">Engine</label>
+          <select id="engine-select" disabled><option value="">Choose a year</option></select>
           <button id="research-btn" type="button" class="btn-primary" disabled>Research</button>
         </div>
         <p id="picker-feedback" class="feedback-line" role="status"></p>
@@ -125,7 +130,7 @@
 
           <section id="vin-panel" class="panel-card" aria-labelledby="vin-heading">
             <h2 id="vin-heading">Have a VIN or a listing?</h2>
-            <p class="muted"><a href="./buyer.html">Check a seller’s AWD claim and compare alternatives →</a></p>
+            <p class="muted"><button id="open-buyer" class="btn-link" type="button">Check a seller’s AWD claim and compare alternatives →</button></p>
             <p class="muted">Paste a VIN to decode its exact trim and engine, or paste listing text with a VIN to check what the seller claims. You can also type a vehicle like "2019 Mazda CX-5", or a site URL to inspect.</p>
             <form id="open-input-form" class="open-bar">
               <label for="open-input" class="sr-only">VIN, listing text, vehicle or site URL</label>
@@ -202,5 +207,6 @@
     </footer>
     </div>
   </div>
+  <div id="buyer-dock"></div>
 </body>
 </html>

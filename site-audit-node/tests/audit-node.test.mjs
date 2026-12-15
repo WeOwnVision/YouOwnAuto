@@ -41,7 +41,7 @@ test("audit-node network is valid, grounded, and matches manifest", async () => 
   assert.deepEqual(validation.errors, []);
   assert.deepEqual(manifest.networks[0].sample_queries, config.metadata.sample_queries);
   assert.equal(network.findFrontMan(), "vin_audit_specialist");
-  assert.deepEqual(manifest.actions.agentTools, ["audit_vin_live", "batch_audit_vins"]);
+  assert.deepEqual(manifest.actions.agentTools, ["audit_vin_live", "batch_audit_vins", "compare_drivetrain"]);
 });
 
 test("audit-node local actions fit within CALL_BUDGET and bridge shares reads with '*'", async () => {
@@ -72,7 +72,7 @@ test("audit-node local actions fit within CALL_BUDGET and bridge shares reads wi
   const bridgeReg = new ActionRegistry();
   await registerBridgeActions({ register: bridgeReg.register.bind(bridgeReg, scope()) });
   const bridgeCatalog = bridgeReg.catalog(scope());
-  assert.equal(bridgeCatalog.length, 2);
+  assert.deepEqual(bridgeCatalog.map(a=>a.name).sort(),[...loaded.manifest.actions.agentTools].sort());
   for (const item of bridgeCatalog) {
     assert.equal(item.effect, "read");
     assert.equal(item.availability, "bridge");

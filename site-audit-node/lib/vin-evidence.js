@@ -21,14 +21,15 @@ export function compareAwd(value) {
   return drive ? "unclear" : "unchecked";
 }
 
-export function targets(search, budget) {
+export function targets(search, budget, bodyStyle="SUV", requireAwd=true) {
+  if (!["SUV","CAR","MPV","TRUCK"].includes(bodyStyle)) throw Error("Invalid vehicle type");
   if (!Array.isArray(search?.results) || !Number.isFinite(budget) || budget <= 0) throw Error("Invalid search");
   const cars = [], excluded = [], seen = new Set();
   let open = search.truncated !== false;
   for (const item of search.results) {
     const vin = vinOf(item?.vin);
-    const reason = normalize(item?.bodyStyle) !== "SUV" ? "body"
-      : normalize(item.claimed?.drivetrain) !== "AWD" ? "drive"
+    const reason = normalize(item?.bodyStyle) !== bodyStyle ? "body"
+      : requireAwd && compareAwd(item.claimed?.drivetrain) !== "confirmed" ? "drive"
       : !Number.isFinite(item.askingPrice) || item.askingPrice <= 0 || item.askingPrice >= budget ? "price"
       : !vin ? "vin" : seen.has(vin) ? "duplicate" : null;
     if (reason) {
@@ -39,7 +40,7 @@ export function targets(search, budget) {
       cars.push({...item, vin});
     }
   }
-  return {cars, excluded, open, budget};
+  return {cars, excluded, open, budget,...(bodyStyle!=="SUV"?{bodyStyle}:{}),...(!requireAwd?{requireAwd:false}:{})};
 }
 
 export function assess(car, response) {
@@ -92,16 +93,16 @@ async function fingerprint(data) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2,"0")).join("");
 }
 
-export async function verifyReport(search, budget, report) {
-  const plan = targets(search,budget);
+export async function verifyReport(search, budget, report, bodyStyle="SUV", requireAwd=true) {
+  const plan = targets(search,budget,bodyStyle,requireAwd);
   const expected = review(plan,report.receipts);
   return !expected.invalid.length && JSON.stringify(expected) === JSON.stringify(report.summary)
     && report.sha256 === await fingerprint({version:1,plan,receipts:report.receipts,summary:expected});
 }
 
 // A failed second call never overwrites the first five. A retry only sends missing VINs.
-export function auditSession(search, budget) {
-  const plan = targets(structuredClone(search),budget);
+export function auditSession(search, budget, bodyStyle="SUV", requireAwd=true) {
+  const plan = targets(structuredClone(search),budget,bodyStyle,requireAwd);
   const receipts = [];
   let busy = false;
   async function run(send, {retry=false, allow=()=>true, timeout=20000, onBatch=()=>{}}={}) {

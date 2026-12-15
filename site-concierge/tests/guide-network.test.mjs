@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { Engine } from "../runtime/engine.js";
+import { ActionBridgeClient } from "../runtime/action-transport.js";
+import { ORIGINS } from "../lib/origins.config.js";
+import { registerActions } from "../../site-audit-node/bridge/bridge-actions.js";
+import { approvedAudit,guideTurn } from "../buyer/networks.js";
+import { checkBuyerPhoto } from "../buyer/vision.js";
+import { investigate,matchesNeeds } from "../buyer/flow.js";
+import { services } from "../buyer/adapters.js";
+import { sellerPreferences } from "../buyer/advisor.js";
+import { verifyReport } from "../lib/vin-evidence.js";
+
+const base="http://127.0.0.1:8080";
+const partner=ORIGINS.auditNodeOrigin;
+const vin="5N1AT2MV8KC000001";
+
+// Run the published networks and action registry in Node. Replace browser module
+// loading, the iframe transport and external services with in-memory fixtures.
+function setup(t,missing) {
+  const files=[],calls=[],trace=[],bridge=new Map();
+  registerActions({register:def=>bridge.set(def.name,def)});
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (url==="./api/buyer/chat") {
+      const input=JSON.parse(options.body);
+      assert.equal(input.catalog,"2026-12-01");
+      assert.ok(!options.body.includes(vin));
+      return Response.json({message:"One compact option.",memory:"",cars:[
+        {make:"Toyota",model:"Corolla",fit:"Small",tradeoff:"Cargo space"}]});
+    }
+    const {origin,pathname}=new URL(url);
+    assert.ok([base,partner].includes(origin));
+    files.push(new URL(url).href);
+    if (pathname===missing) return new Response(null,{status:404});
+    const dir=origin===base?"site-concierge":"site-audit-node";
+    return new Response(await readFile(new URL("../../"+dir+pathname,import.meta.url)));
+  });
+  t.mock.method(Engine.prototype,"loadTop",async function(){
+    const manifest=await (await fetch(base+"/agent-manifest.json")).json();
+    const compiled=await this._compile(base,manifest,manifest.networks[0],{isTop:true});
+    this.top={...compiled,manifest,base};
+    const scope={base,network:compiled.network.name};
+    for (const [name,result] of [
+      ["get_site_state",{modelCatalog:{date:"2026-12-01"},privateVin:vin}],
+      ["search_models",{ok:true,models:[{model:"Corolla"}]}]
+    ]) this.actions.register(scope,{name,description:name,effect:"read",
+      inputSchema:{type:"object",properties:{make:{type:"string"},query:{type:"string"}},additionalProperties:false},execute:()=>result});
+  });
+  t.mock.method(ActionBridgeClient.prototype,"connect",async()=>{});
+  t.mock.method(ActionBridgeClient.prototype,"dispose",()=>{});
+  t.mock.method(ActionBridgeClient.prototype,"request",async (op,payload)=>{
+    if (op==="catalog") return [...bridge.values()].map(({execute,...def})=>def);
+    assert.equal(op,"execute");
+    calls.push(payload);
+    if (payload.name==="batch_audit_vins") return {ok:true,audits:[{vin:payload.args.items[0].vin,unique:"fixture-64"}]};
+    return bridge.get(payload.name).execute(payload.args);
+  });
+  return {files,calls,trace,record:item=>trace.push(item)};
+}
+
+test("only the approved sample label goes through the published peer in the calling engine",async t=>{
+  const {files,calls,record,trace}=setup(t);
+  const result=await approvedAudit({drive:"4WD",record});
+  assert.equal(result.comparison,"unclear");
+  assert.ok(files.includes(partner+"/carproof_audit_node.network.json"));
+  assert.deepEqual(calls.map(c=>c.args),[{drive:"4WD"}]);
+  assert.deepEqual(trace.map(t=>t.tool),["website_compare_drivetrain","fetch-and-run-locally"]);
+});
+
+test("the real batch path accepts results from the reader and keeps the VIN out of the activity list",async t=>{
+  const {calls,record,trace}=setup(t);
+  const result=await approvedAudit({vins:[vin],record});
+  assert.equal(result.audits[0].unique,"fixture-64");
+  assert.equal(calls[0].name,"batch_audit_vins");
+  assert.equal(calls[0].args.scope,"drivetrain");
+  assert.equal(calls[0].args.items[0].vin,vin);
+  assert.ok(!JSON.stringify(trace).includes(vin));
+});
+
+test("declining a VIN allows normal recommendations without contacting the partner",async t=>{
+  const {files,calls,record,trace}=setup(t);
+  const result=await checkBuyerPhoto({mode:"live",consent:true,listingVin:vin,reviewVin:async()=>null,
+    send:vins=>approvedAudit({vins,record})});
+  assert.equal(result.approved,false);
+  const reply=await guideTurn({message:"Something easy to park."},{chat:true},"",record);
+  assert.ok(reply.cars[0].catalogMatch);
+  assert.ok(!files.some(url=>url.startsWith(partner)));
+  assert.equal(calls.length,0);
+  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models"]);
+});
+
+for (const file of ["carproof_concierge.network.json","carproof_audit_node.network.json"]) {
+  test("cannot bypass a missing "+file+" with a direct bridge call",async t=>{
+    const {calls,record}=setup(t,"/"+file);
+    await assert.rejects(approvedAudit({drive:"AWD",record}),/fetch 404/);
+    assert.equal(calls.length,0);
+  });
+}
+
+test("buyer preferences replace the demo price cap and optional AWD is reflected in signed inputs",async()=>{
+  const consent={gallery:true,listingVins:true};
+  const api=services({mode:"demo",model:"local",branch:"c"});
+  const settings={budget:18000.01,requireAwd:false};
+  const result=await investigate({...api,consent,...settings});
+  assert.deepEqual(result.rows.map(r=>r.car.id),["C101","C102"]);
+  const report=result.reports[0].report;
+  assert.ok(await verifyReport(result.search,settings.budget,report,"SUV",false));
+  assert.ok(!await verifyReport(result.search,settings.budget,report,"SUV",true));
+  const fwd={status:"matched",identity:true,drive:"FWD",comparison:"conflict"};
+  assert.equal(matchesNeeds(fwd,"FWD",false),true);
+  assert.equal(matchesNeeds(fwd,"AWD",false),false);
+  assert.equal(matchesNeeds(fwd,"FWD",true),false);
+  assert.deepEqual(sellerPreferences({maxUsd:"22000",requireAwd:"false"}),{maxUsd:null,requireAwd:false});
+  assert.deepEqual(sellerPreferences({maxUsd:28000,requireAwd:true}),{maxUsd:28000,requireAwd:true});
+});
