@@ -26,6 +26,7 @@ export const guideView=`
             <button type="button">I commute in the city</button>
             <button type="button">I drive my family around</button>
             <button type="button">I’m not sure where to start</button>
+            <button type="button" id="sampleVinCheck">Try sample VIN · no key</button>
           </div>
         </section>
         <div id="thread" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions"></div>

@@ -89,6 +89,7 @@ npm test
    ```sh
    npm run link:prod -- https://carproof-audit.vercel.app --origin https://carproof.vercel.app
    ```
+   Use your actual two published HTTPS origins. The checked-in loopback configuration is for local development only. A public build with that configuration blocks live VIN checks before contacting the audit node; the Guide’s **Try sample VIN · no key** button still opens the consent step and uses local sample records. Sample results do not verify a real vehicle. Standalone VIN checks do not call the chat model.
 3. Commit and create **Project 2** on Vercel from the same repo with Root Directory = `site-concierge` → e.g. `https://carproof.vercel.app`.
 4. Ensure Vercel Production **Deployment Protection** is disabled so external browsers can fetch `agent-manifest.json`, `.network.json`, `links.json`, and `bridge/action-bridge.html`.
 
