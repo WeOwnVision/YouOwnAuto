@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NhtsaAuditor } from "../lib/nhtsa-auditor.js";
+import { ClaimDiffEngine } from "../lib/claim-diff.js";
+
+test("AWD aliases require explicit AWD evidence while a 4WD claim can match 4WD",()=>{
+  const compare=(claim,drive)=>ClaimDiffEngine.diffVehicleClaims({drivetrain:claim},{drivetrain:drive})
+    .fields.find(field=>field.field==="drivetrain").status;
+  for (const claim of ["AWD","All-Wheel Drive","All Wheel Drive","  aLl  WHEEL   drive  "]) {
+    for (const drive of ["4WD","4x4","4WD/4-Wheel Drive/4x4","quattro",""]) {
+      assert.equal(compare(claim,drive),"unverified",claim+" vs "+drive);
+    }
+    for (const drive of ["FWD","RWD","4x2"]) assert.equal(compare(claim,drive),"mismatch");
+    for (const drive of ["AWD","All Wheel Drive"]) assert.equal(compare(claim,drive),"verified");
+  }
+  assert.equal(compare("4WD","4WD"),"verified");
+});
 
 const vin="5N1AT2MTXKC000001";
 async function audit(row) {

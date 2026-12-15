@@ -1,41 +1,17 @@
-import { ActionBridgeClient, sameOriginAsset } from "../runtime/action-transport.js";
-import { ORIGINS } from "../lib/origins.config.js";
-import { gallery, sampleBatch } from "./demo.js";
-import { localDecision } from "./policy.js";
+import { approvedAudit } from "./networks.js";
+import { carById, gallery, generatedVin, sampleBatch } from "./demo.js";
+import { defaultModel,localDecision } from "./policy.js";
 import { decideWithKey } from "./agent.js";
+import { readWithKey } from "./vision.js";
 
 // Only the configured audit site receives VINs. Each batch uses a fresh request ID.
-export async function sendLive(vins,signal) {
-  const origin=ORIGINS.auditNodeOrigin;
-  const r=await fetch(origin+"/agent-manifest.json",{credentials:"omit",redirect:"error",signal});
-  if (!r.ok) throw Error("Audit site is unavailable.");
-  const manifest=await r.json();
-  if (!manifest.actions?.agentTools?.includes("batch_audit_vins")) throw Error("No VIN batch capability.");
-  const url=sameOriginAsset(origin,manifest.actions.bridge);
-  const bridge=new ActionBridgeClient(url,manifest.brand);
-  const cancel=()=>bridge.dispose();
-  signal.addEventListener("abort",cancel,{once:true});
-  try {
-    signal.throwIfAborted();
-    await bridge.connect(false,signal);
-    const catalog=await bridge.request("catalog");
-    if (!catalog.some(a=>a.name==="batch_audit_vins" && a.effect==="read" && a.inputSchema?.properties?.scope?.enum?.includes("drivetrain"))) {
-      throw Error("The audit site needs the drivetrain batch update.");
-    }
-    signal.throwIfAborted();
-    const response=await bridge.request("execute",{
-      name:"batch_audit_vins",requestId:crypto.randomUUID(),
-      args:{scope:"drivetrain",items:vins.map(vin=>({vin,claimed:{drivetrain:"AWD"}}))}
-    });
-    // Timeouts can be retried. Explicit errors and ambiguous decodes remain visible.
-    if (Array.isArray(response?.audits)) {
-      response.audits=response.audits.filter(a=>a.ok || !/Could not reach|HTTP (429|5\d\d)/.test(a.reason));
-    }
-    return response;
-  } finally {
-    signal.removeEventListener("abort",cancel);
-    bridge.dispose();
+export async function sendLive(vins,signal,record) {
+  if (vins.some(generatedVin)) throw Error("Example VINs are only available in Sample data.");
+  const response=await approvedAudit({vins,signal,record});
+  if (Array.isArray(response?.audits)) {
+    response.audits=response.audits.filter(a=>a.ok || !/Could not reach|HTTP (429|5\d\d)/.test(a.reason));
   }
+  return response;
 }
 
 export async function localConfig() {
@@ -47,7 +23,16 @@ export async function localConfig() {
   return null;
 }
 
-export function services({config,branch,model,key,mode,url}) {
+export function services({config,branch,model,key,mode,url,targetId,photoKind,resolvePhoto,vehicle}) {
+  async function read(image) {
+    if (model!==defaultModel) throw Error("Select Qwen 3.8 Flash to read a photo.");
+    if (!config?.vision) return readWithKey(image,key);
+    const r=await fetch("./api/buyer/photo",{method:"POST",redirect:"error",signal:AbortSignal.timeout(110000),
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({image})});
+    const data=await r.json();
+    if (!r.ok) throw Error(data.error || "Photo service unavailable.");
+    return data;
+  }
   const decide = model==="local" ? localDecision : !config?.models
     ? state=>decideWithKey(model,state,key)
     : async state=>{
@@ -61,6 +46,12 @@ export function services({config,branch,model,key,mode,url}) {
     const payload=gallery(new URL(address).pathname,options.body && JSON.parse(options.body));
     return payload ? Response.json(payload) : new Response(null,{status:404});
   } : fetch;
-  return {model,mode,decide,fetchPeer,send:mode==="live"?sendLive:sampleBatch,
+  const inspectPhoto=photoKind && model===defaultModel && resolvePhoto
+    ? async (doc,car)=>read(await resolvePhoto(doc,car)) : undefined;
+  const bodyStyle=(url?vehicle:carById.get(targetId))?.bodyStyle || "SUV";
+  const {year,make,model:vehicleModel}=vehicle?.claimed || {};
+  const requestedVehicle=url && vehicle?{year,make,model:vehicleModel}:undefined;
+  return {model,mode,decide,fetchPeer,read,targetId,bodyStyle,requestedVehicle,sampleDealer:!url,
+    allowDocuments:branch!=="c",photoKind,inspectPhoto,send:mode==="live"?sendLive:sampleBatch,
     url:url || (bundled?"https://example.invalid":config.dealer)+"/"+branch};
 }

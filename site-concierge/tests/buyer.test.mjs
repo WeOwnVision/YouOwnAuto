@@ -6,6 +6,7 @@ import { sampleBatch, inventory } from "../buyer/demo.js";
 import { parseDecision } from "../buyer/agent.js";
 import { connect } from "../buyer/peer.js";
 import { budget, defaultModel, models } from "../buyer/policy.js";
+import { activity, previews, sellerReply } from "../buyer/presentation.js";
 import { targets, verifyReport, supported } from "../lib/vin-evidence.js";
 
 const run=(branch="a",overrides={})=>investigate({
@@ -57,6 +58,30 @@ test("declining a different VIN prevents it from reaching the auditor",async()=>
   assert.ok(!sent.includes("5N1AT2MV8KC000001"));
   assert.equal(r.status,"alternative");
   assert.equal(r.reports.length,1);
+  assert.equal(sellerReply(r).value,"Declined");
+});
+
+test("seller tiles preview distinct scenarios and report the actual reply even for the same pick",async()=>{
+  assert.equal(new Set([previews.a,previews.b,previews.c]).size,3);
+  const photo=await run("a"), badge=await run("b"), none=await run("c");
+  assert.deepEqual(sellerReply(photo),{label:"New VIN",value:"AWD",detail:photo.corrected.car.vin});
+  assert.equal(badge.chosen.car.vin,none.chosen.car.vin);
+  assert.equal(sellerReply(badge).value,"AWD badge");
+  assert.equal(sellerReply(none).value,"No documents");
+});
+
+test("an unavailable build sheet does not display a simulated photo",async()=>{
+  const r=await run("a",{decide:({stage})=>({action:({intent:"search",listing:"build_sheet",seller:"review"})[stage]})});
+  assert.equal(sellerReply(r).value,"Unavailable");
+});
+
+test("only high-level activity is displayed while the full audit stays in the receipts",async()=>{
+  const r=await run("b");
+  assert.deepEqual(r.events.map(activity).filter(Boolean),[
+    "Checking VIN records","Reviewing AWD evidence","Asking for a VIN photo","Comparing other SUVs"
+  ]);
+  assert.deepEqual(r.events.filter(e=>e.kind==="batch").map(e=>e.matched),[5,7]);
+  assert.ok(r.events.some(e=>e.kind==="decision" && e.decision.reason));
 });
 
 test("a partial response retries only missing VINs and receipts reproduce the count",async()=>{

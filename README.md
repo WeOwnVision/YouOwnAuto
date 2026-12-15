@@ -2,20 +2,43 @@
 
 A browser-executed Open Agentic Web site for researching vehicle model years, built for Vercel deployment and the **Cognizant Open Agentic Web Challenge**, with reusable MIT-licensed infrastructure (`packages/agentic-claim-audit/`). Pick a brand, model and year to read public NHTSA and EPA data. Buyer check adds an optional sample inventory and a dealer connector.
 
-## Buyer check
+## CarProof Guide
 
-The hosted buyer defaults to Qwen 3.8 Flash (`qwen/qwen3.8-flash`) when server-side models are enabled. The standalone preview starts with local rules. Select Qwen 3.8 Flash to run it with your own OpenRouter key. No model call occurs until you start a check.
+Run `npm run start:buyer` with Node 24 and open [CarProof Guide](http://127.0.0.1:8080/index.html#car-guide). The bottom bar on Research, All models and model pages opens the same conversation. The original `buyer.html` link also opens the guide.
 
-Run `npm run start:buyer` with Node 24. Open [Buyer check](http://127.0.0.1:8080/buyer.html). This starts the main site, the independent VIN audit site on port 8081 and a sample dealer on port 8082. Run `npm test` for the offline tests. The two static sites can also run without this launcher. They include the same sample dealer in memory. Deploy both sites together for the new drivetrain scope.
+Start with something like “I’m learning to drive and parking on my street is tight. Which cars would you recommend?” The guide gives a first pick and alternatives, even before you share a budget or country. Each card explains **Why it fits** and a **Trade-off**. A follow-up question after the cards can help narrow the choices. Replies are in English, and exact US catalog matches link to their research pages. Check local prices, availability and equipment separately.
 
-1. Try **Local rules** with **Sample data**. The buyer needs AWD and has a strict $22,000 ceiling. The sample dealer supplies a VIN transcription, a badge or no documents. The app does no OCR and contacts no real seller in these three scenarios.
-2. Select **Live NHTSA** for real vPIC lookups. Listing prices, dealer replies and VINs in the sample scenarios remain examples. Review the consent notice. The buyer can authorize a different VIN separately. The audit site processes up to five numbers per batch. Retries only cover missing responses. A 4WD category alone leaves AWD unresolved.
-3. Optionally choose a model and enter your OpenRouter key for this run. The static client sends the key directly to OpenRouter and does not persist it. The model sees a structured summary without VINs. Calls can incur charges. A host application can instead supply its own server-side decision function to `startBuyerDemo` in `tools/serve_buyer.mjs`.
-4. Use **Save receipts** to inspect both VINs, source records and model decisions. The SHA-256 digest checks consistency against the search and receipts. It is not a digital signature.
+If an older reply only asked a question, select **Suggest cars and explain why** to use the same conversation. When an explicit request produces no usable cards, the guide retries the text once with the selected model. That extra call may incur a charge. It does not repeat photo analysis, VIN lookups or seller requests.
+
+Use the paperclip to attach a VIN, a VIN photo or a drivetrain badge. **Try sample photos** stages both demo images. Sending a photo shares its re-encoded pixels, including any visible VIN, with Qwen via OpenRouter. Review the number and source before a lookup or choose **Skip lookup**. A badge alone cannot confirm AWD. Sample records are fictional.
+
+Use **Chat model** beneath the title to choose Qwen 3.8 Flash, GPT-6 Luna, Claude Haiku 5.5 or Muse Ember 1.1. The selection stays with the tab. Photos always go to Qwen. The selected chat model receives recent messages, buyer preferences, the open vehicle and a brief check result. The guide keeps up to 20 completed turns in session storage, excluding photos, recognized VINs and API keys. **New chat** clears the conversation.
+
+The browser loads the published `carproof_concierge` network when a message is sent. Its runner calls `website_get_site_state` and checks matched recommendations with `website_search_models`. After approval, it loads and runs `carproof_audit_node` in the same browser. Sample checks share only the drive label with `website_compare_drivetrain`. Live checks use `website_batch_audit_vins` with the drivetrain scope. Expand **Agent activity** below a reply to inspect completed calls. **Skip lookup** leaves the partner out of the turn.
+
+Opening the guide makes no model call. Each message can use a chat call and one read per photo. Charges depend on the model. The standalone site accepts an OpenRouter key. A local host can supply `advise(messages, model, maxTokens)` and `readPhoto(image)` to `startBuyerDemo` for server-side inference.
+
+## Seller tools
+
+**Max price (USD)** and **Drivetrain** reflect the chat’s stated budget and AWD requirement. Review or edit them before starting a check. When absent, the defaults are no price cap and any drivetrain. **Use demo criteria** restores the Cleveland scenario under $22,000 with AWD.
+
+Choose **Seller tools** in the guide for the vehicle picker, dealer requests and detailed checks. The hosted buyer defaults to Qwen 3.8 Flash (`qwen/qwen3.8-flash`) when server-side models are enabled. The standalone preview starts with local rules. Select Qwen 3.8 Flash to run it with your own OpenRouter key. **Back to chat** returns to your conversation.
+
+The picker covers the full US catalog bundled with the site, including 39 makes, 921 models and 8,973 model-year combinations from 2000 to 2027. **Year**, **Make**, **Model** and **Engine** are separate. Picking a model from another year selects its nearest available year and shows a notice. Matching model pages preselect the vehicle. Engine options come from the EPA Test Car List. Use **Enter manually…** for missing engines or leave the preference blank. A manual note stays in the local draft and receipt. Confirm the engine with the seller.
+
+The example dealer uses fictional VINs, prices, mileage, AWD claims and drivetrain outcomes. It compares vehicles in the same category, with the original seven-vehicle Cleveland scenario preserved. These examples are for testing and do not describe actual vehicles for sale.
+
+The launcher starts the main site, the independent VIN audit site on port 8081 and a sample dealer on port 8082. Run `npm test` for the offline tests. The two static sites can also run without this launcher. They include the same sample dealer in memory. Deploy both sites together for the new drivetrain scope.
+
+1. Choose **Ask the seller** when you have no VIN or photo. **Message for your seller** prepares a request you can copy. Nothing is sent by copying. Select **VIN photo**, **AWD badge** or **No documents** for a dealer check. Qwen 3.8 Flash inspects the requested image. Other planners and **Local rules** use sample transcripts for the example dealer.
+2. Choose **Use my evidence** to enter a VIN, add a VIN or badge photo, or combine them. A typed VIN alone requires no model. With permission, the browser re-encodes JPEG, PNG or WebP photos up to 10 MB each and sends them individually to Qwen via OpenRouter. Two distinct VINs in photos stop the lookup. An AWD badge alone cannot confirm the drivetrain.
+3. **VIN source** lets you switch between **Sample data** and **Live NHTSA**. Live seller checks need a compatible dealer URL supplying real VINs. Use **Enter a VIN instead** to check your own evidence directly. Sample photos and example VINs belong in **Sample data**. A typed VIN must pass the North American check digit test.
+4. The buyer approves each personal VIN lookup and any new seller VIN separately. The audit site checks up to five numbers per batch. **Compare vehicles** shows seller-side results. **Save receipts** exports records, observations and model decisions including VINs, excluding the image bytes. The SHA-256 digest checks VIN audit consistency against the search and receipts.
+5. Model calls can incur charges. The static client sends the key directly to OpenRouter for this run. A host can provide server-side `decide` and `readPhoto` callbacks to `startBuyerDemo` in `tools/serve_buyer.mjs`. The former gets structured facts without VINs. The latter receives the selected JPEG including all visible text.
 
 ### Connecting a dealer
 
-The optional dealer URL uses HTTPS or local HTTP. Provide CORS access to the buyer origin. The read-only extension expects `agent-manifest.json` with `actions.agentTools` and `actions.read` mapping each tool name to a same-directory JSON POST endpoint. The required `search_listings` receives `{"bodyStyle":"SUV"}` and returns `{ok, results, truncated}`. The optional `request_evidence` receives `{id, document}` and returns `{ok, id, type, transcription?}`. See [the working sample](site-concierge/buyer/demo.js) for listing fields and responses. Only the selected dealer receives these queries.
+The optional dealer URL uses HTTPS or local HTTP. Provide CORS access to the buyer origin. The read-only extension expects `agent-manifest.json` with `actions.agentTools` and `actions.read` mapping each tool name to a same-directory JSON POST endpoint. The required `search_listings` receives `{"bodyStyle":"SUV"}` and returns `{ok, results, truncated}`. The optional `request_evidence` receives `{id, document}` and returns `{ok, id, type, transcription?}`. For Qwen photo requests the client adds `format: "image"`. A dealer can return `{ok, id, type: "photo", image}` with an inline JPEG data URL under 600,000 characters. External image URLs are not fetched. Use the listing ID to select a vehicle or leave it blank to target the first eligible SUV. See [the working sample](site-concierge/buyer/demo.js) for listing fields and responses. Only the selected dealer receives these queries.
 
 ## Architecture (1 Repo → 2 Vercel Static Projects)
 
@@ -62,16 +85,16 @@ npm test
 ## Deploy to Vercel (2 Projects, 1 Account)
 
 1. Create **Project 1** on Vercel from this repo with Root Directory = `site-audit-node` → e.g. `https://carproof-audit.vercel.app`.
-2. Update `site-concierge` to point to that live HTTPS URL and recompile:
+2. Substitute the actual audit and main site origins below. The `--origin` option checks CORS and the bridge before updating the main network and allowed peer.
    ```sh
-   npm run link:prod -- https://carproof-audit.vercel.app
+   npm run link:prod -- https://carproof-audit.vercel.app --origin https://carproof.vercel.app
    ```
 3. Commit and create **Project 2** on Vercel from the same repo with Root Directory = `site-concierge` → e.g. `https://carproof.vercel.app`.
 4. Ensure Vercel Production **Deployment Protection** is disabled so external browsers can fetch `agent-manifest.json`, `.network.json`, `links.json`, and `bridge/action-bridge.html`.
 
 ## Privacy & Data Flow
 
-Chat messages and tool results are sent directly from the visitor's browser to the LLM provider configured in **⚙ AI model settings**. Live lookups query public NHTSA (`vpic.nhtsa.dot.gov`, `api.nhtsa.gov`) and EPA (`fueleconomy.gov`) endpoints. Cached catalogs and reports, the compare list, and assistant history stay locally in browser `localStorage`.
+The standalone guide calls OpenRouter directly. The configured local preview proxies inference and keeps its key on the server. The separate audit origin receives approved VIN lookups. Research pages query public NHTSA and EPA endpoints. Catalogs, reports and the compare list use browser `localStorage`. Chat history uses `sessionStorage`.
 
 ## Trademarks
 

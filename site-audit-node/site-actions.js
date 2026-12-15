@@ -1,4 +1,5 @@
 import { App } from "./script.js";
+import { driveLabel } from "./drive-label.js";
 
 const CLAIMED_SCHEMA = {
   type: "object",
@@ -56,6 +57,7 @@ export const BATCH_AUDIT_SCHEMA = {
 
 class AuditNodeActions {
   static registerActions(actions) {
+    actions.register(driveLabel);
     actions.register({
       name: "audit_vin_live",
       description:

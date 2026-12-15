@@ -1,4 +1,6 @@
-// The catalog and both seller responses are sample data. No external sellers are contacted.
+import { catalogSamples, comparisonGroup, moreSamples } from "./sample-catalog.js";
+
+// Preserve the original Cleveland comparison, including its excluded 4WD listing.
 export const inventory=[
   {"id":"C101","vin":"5N1AT2MTXKC000001","bodyStyle":"SUV","askingPrice":16900,"mileage":57800,"city":"Cleveland, OH","claimed":{"year":2019,"make":"Nissan","model":"Rogue","trim":"SV","drivetrain":"AWD"}},
   {"id":"C102","vin":"1C4PJMCB6KD000001","bodyStyle":"SUV","askingPrice":17200,"mileage":61300,"city":"Grand Rapids, MI","claimed":{"year":2019,"make":"Jeep","model":"Cherokee","trim":"Latitude","drivetrain":"4WD"}},
@@ -11,6 +13,20 @@ export const inventory=[
 ];
 
 const branches = new Map([["a","photo"],["b","badge"],["c","none"]]);
+const originalCars=inventory.filter(c=>c.claimed.drivetrain==="AWD");
+const additions=moreSamples(originalCars);
+export const sampleCars=[...originalCars,...additions.map(s=>s.car)];
+const expanded=catalogSamples(sampleCars);
+const fixtures=[...additions,...expanded];
+export const buyerCars=[...sampleCars,...expanded.map(s=>s.car)];
+export const carById=new Map(buyerCars.map(c=>[c.id,c]));
+const groups=Map.groupBy(buyerCars,c=>c.bodyStyle);
+const addedById=new Map(fixtures.map(({car})=>[car.id,car]));
+export const sampleOnly=id=>addedById.has(id);
+const generatedVins=new Set([...buyerCars,...inventory].map(car=>car.vin));
+generatedVins.add("5N1AT2MV8KC000001");
+export const generatedVin=vin=>generatedVins.has(vin);
+export const sampleVin=car=>car.id==="C101"?"5N1AT2MV8KC000001":car.vin;
 
 export function gallery(path, body) {
   const [,branch,operation] = path.split("/");
@@ -24,17 +40,27 @@ export function gallery(path, body) {
   };
   if (operation === "lakefront.network.json" && !body) return {tools:[{name:"sales", tools}]};
   if (operation === "links.json" && !body) return {links:[]};
-  if (operation === "search_listings" && body) return {ok:true,truncated:false,results:inventory};
-  if (operation === "request_evidence" && tools.includes(operation) && body?.id === inventory[0].id) {
+  if (operation === "search_listings" && body) {
+    const focus=addedById.get(body.sampleId);
+    return {ok:true,truncated:false,results:focus?comparisonGroup(focus,groups.get(focus.bodyStyle)):inventory};
+  }
+  const car=carById.get(body?.id);
+  if (operation === "request_evidence" && tools.includes(operation) && car) {
     const receipt = {ok:true,id:body.id,simulated:true};
+    if (body.format==="image" && ["vin_photo","badge_photo"].includes(body.document)) {
+      // The browser resolves these fixture references to pixels. Do not supply an OCR answer.
+      return {...receipt,type:"photo",sample:response==="photo"?"vin":"badge"};
+    }
+    if (body.document==="badge_photo" && response==="badge") return {...receipt,type:"badge",label:"AWD"};
     if (body.document === "vin_photo") return response === "photo"
-      ? {...receipt,type:"vin_photo",transcription:"5N1AT2MV8KC000001"}
+      ? {...receipt,type:"vin_photo",transcription:sampleVin(car)}
       : {...receipt,type:"badge",label:"AWD"};
     if (body.document === "build_sheet") return {...receipt,type:"unavailable"};
   }
 }
 
 const examples = new Map([
+  ...fixtures.map(({car:{vin,claimed:c},drive})=>[vin,[c.year,c.make,c.model,drive]]),
   ["5N1AT2MTXKC000001",[2019,"Nissan","Rogue","4x2"]],
   ["KM8J3CA43KU000001",[2019,"Hyundai","Tucson","AWD"]],
   ["JM3KFBCM6K0000001",[2019,"Mazda","CX-5","4WD/4-Wheel Drive/4x4"]],

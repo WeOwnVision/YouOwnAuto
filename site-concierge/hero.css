@@ -326,6 +326,38 @@
   .hero-brand-list { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
 
+/* Keep the body-type controls above Buyer check in the initial viewport. */
+.hero.hero-showcase { padding-top: 0; }
+.hero-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  min-height: min(calc(100svh - var(--topbar-h)), 1050px);
+  padding: 32px 0 calc(96px + env(safe-area-inset-bottom));
+}
+.hero-intro > .container { width: 100%; }
+.hero-showcase .hero-brands { margin-top: 0; }
+@media (max-height: 810px) {
+  .hero-intro { padding-top: 24px; }
+  .hero-showcase .hero-sub { max-width: 680px; }
+  .segment-pills { margin-top: 22px; }
+}
+@media (min-width: 768px) and (max-height: 810px) {
+  .podium-stage { min-height: 210px; height: min(46vh, calc(100svh - 390px)); }
+  .podium-car { max-width: clamp(370px, calc(180svh - 710px), 540px); }
+}
+@media (max-width: 767px) {
+  .podium-stage { height: clamp(156px, calc(100svh - 432px), 270px); }
+  .podium-car { max-width: clamp(250px, calc(165svh - 710px), 454px); }
+  .segment-pills { gap: 6px; }
+  .segment-pill { padding: 8px clamp(6px, 2.5vw, 14px); font-size: 13px; }
+}
+@media (max-width: 767px) and (max-height: 660px) {
+  .hero-intro { padding-top: 16px; }
+  .hero-intro .eyebrow { display: none; }
+  .hero-intro .hero-sub { font-size: 14px; line-height: 1.4; }
+}
+
 /* Reduced motion: the final scene at once (hero.js also skips the intro and the turns). */
 @media (prefers-reduced-motion: reduce) {
   .podium-car,

@@ -44,8 +44,8 @@ export async function connect(input, allowed, fetchImpl=fetch) {
   }
   return {
     base,brand,tools:[...endpoints.keys()],
-    async search() {
-      const r = await read("search_listings",{bodyStyle:"SUV"});
+    async search(sampleId,bodyStyle="SUV",vehicle) {
+      const r = await read("search_listings",{bodyStyle,...(sampleId?{sampleId}:{}),...vehicle});
       if (!Array.isArray(r.results) || r.results.length>100) throw Error("Invalid listing results.");
       const ids = new Set();
       for (const car of r.results) {
@@ -57,12 +57,14 @@ export async function connect(input, allowed, fetchImpl=fetch) {
       }
       return {truncated:r.truncated !== false, results:r.results};
     },
-    async document(id,document) {
-      const r = await read("request_evidence",{id,document});
-      if (r.id !== id || !["vin_photo","badge","unavailable","build_sheet"].includes(r.type)) {
+    async document(id,document,image=false) {
+      const r = await read("request_evidence",image?{id,document,format:"image"}:{id,document});
+      if (r.id !== id || !["vin_photo","badge","unavailable","build_sheet",...(image?["photo"]:[])].includes(r.type)) {
         throw Error("The document cannot be linked to the listing.");
       }
-      return r;
+      if (r.type==="photo") return {type:r.type,sample:r.sample,image:r.image};
+      if (r.type==="vin_photo") return {type:r.type,transcription:typeof r.transcription==="string"?r.transcription.slice(0,40):null};
+      return {type:r.type};
     }
   };
 }
