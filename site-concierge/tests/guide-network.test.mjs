@@ -5,7 +5,7 @@ import { Engine } from "../runtime/engine.js";
 import { ActionBridgeClient } from "../runtime/action-transport.js";
 import { ORIGINS } from "../lib/origins.config.js";
 import { registerActions } from "../../site-audit-node/bridge/bridge-actions.js";
-import { approvedAudit,guideTurn } from "../buyer/networks.js";
+import { approvedAudit,auditPeerAvailable,guideTurn } from "../buyer/networks.js";
 import { checkBuyerPhoto } from "../buyer/vision.js";
 import { investigate,matchesNeeds } from "../buyer/flow.js";
 import { services } from "../buyer/adapters.js";
@@ -18,7 +18,10 @@ const vin="5N1AT2MV8KC000001";
 
 // Run the published networks and action registry in Node. Replace browser module
 // loading, the iframe transport and external services with in-memory fixtures.
-function setup(t,missing) {
+function setup(t,missing,siteUrl=base) {
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"location");
+  Object.defineProperty(globalThis,"location",{configurable:true,value:{href:siteUrl}});
+  t.after(()=>previous?Object.defineProperty(globalThis,"location",previous):delete globalThis.location);
   const files=[],calls=[],trace=[],bridge=new Map();
   registerActions({register:def=>bridge.set(def.name,def)});
   t.mock.method(globalThis,"fetch",async (url,options)=>{
@@ -113,4 +116,22 @@ test("buyer preferences replace the demo price cap and optional AWD is reflected
   assert.equal(matchesNeeds(fwd,"FWD",true),false);
   assert.deepEqual(sellerPreferences({maxUsd:"22000",requireAwd:"false"}),{maxUsd:null,requireAwd:false});
   assert.deepEqual(sellerPreferences({maxUsd:28000,requireAwd:true}),{maxUsd:28000,requireAwd:true});
+});
+
+test("public pages accept only a distinct HTTPS audit origin and reject loopback",()=>{
+  const site="https://guide.example.test/index.html";
+  for (const origin of ["http://localhost:8081","http://127.0.0.1:8081","http://[::1]:8081",
+    "https://localhost:8081","http://audit.example.test","https://guide.example.test",
+    "https://audit.example.test/path","invalid"]) assert.equal(auditPeerAvailable(site,origin),false,origin);
+  assert.equal(auditPeerAvailable(site,"https://audit.example.test"),true);
+  assert.equal(auditPeerAvailable("http://127.0.0.1:8080","http://localhost:8081"),true);
+});
+
+test("an approved request from a public page does not touch the local audit node",async t=>{
+  if (!["localhost","127.0.0.1","[::1]"].includes(new URL(partner).hostname)) return t.skip("production-linked checkout");
+  const {files,calls,record}=setup(t,undefined,"https://guide.example.test/");
+  await assert.rejects(approvedAudit({vins:[vin],record}),/public VIN audit site is not configured/);
+  await assert.rejects(approvedAudit({drive:"AWD",record}),/public VIN audit site is not configured/);
+  assert.equal(files.length,0);
+  assert.equal(calls.length,0);
 });

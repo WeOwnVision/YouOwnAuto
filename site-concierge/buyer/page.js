@@ -5,6 +5,7 @@ import { setupPhotos, sellerPhoto } from "./photo-controls.js";
 import { checkBuyerPhoto } from "./vision.js";
 import { supported } from "../lib/vin-evidence.js";
 import { fuel } from "./fuel.js";
+import { auditPeerAvailable, auditNotConfigured } from "./networks.js";
 import { ORIGINS } from "../lib/origins.config.js";
 import { activity, previews, sellerReply, personalDecision } from "./presentation.js";
 import { mountBuyer } from "./picker.js";
@@ -94,7 +95,11 @@ function updateOptions() {
   const branch=$("buyer").elements.branch.value;
   const vision=mine?photos.images.length>0:model===defaultModel && photoRequest(branch);
   photos.render();
-  const live=$("mode").value==="live";
+  const peerAvailable=auditPeerAvailable(location.href);
+  const mode=$("mode");
+  mode.querySelector('option[value="live"]').disabled=!peerAvailable;
+  if (!peerAvailable && mode.value==="live") mode.value="demo";
+  const live=mode.value==="live";
   const custom=!mine && (live || branch==="custom");
   $("liveHint").hidden=!live;
   $("preview").textContent=previews[branch];
@@ -110,6 +115,7 @@ function updateOptions() {
   const lookup=live?"Share up to 10 listing VINs with "+ORIGINS.auditNodeOrigin+" and NHTSA. ":custom?"Sample records. ":"";
   $("scope").textContent=mine?(sharing?sharing+" ":"")+"No seller contact. VIN lookup requires your approval."
     :sourceInfo+lookup+"New VINs need approval. "+(!vision && photoRequest(branch) && !custom?"Sample transcript only. ":"")+sharing;
+  if (!peerAvailable) $("scope").textContent+=" "+auditNotConfigured;
 }
 
 function showImage(image) {

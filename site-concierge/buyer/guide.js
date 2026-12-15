@@ -1,9 +1,9 @@
 import { catalogLink, historyText, splitVin } from "./advisor.js";
-import { guideTurn, approvedAudit } from "./networks.js";
+import { guideTurn, approvedAudit,auditPeerAvailable,auditNotConfigured } from "./networks.js";
 import { services } from "./adapters.js";
 import { defaultModel,models } from "./policy.js";
 import { normalizePhoto,samplePhoto } from "./photos.js";
-import { generatedVin } from "./demo.js";
+import { carById, generatedVin, sampleVin } from "./demo.js";
 import { vinOf } from "../lib/vin-evidence.js";
 import { checkBuyerPhoto } from "./vision.js";
 import { chatEvidence } from "./presentation.js";
@@ -128,6 +128,13 @@ export function setupGuide($,config,openTools) {
   };
   $("starters").onclick=e=>{
     if (e.target.tagName!=="BUTTON") return;
+    if (e.target.id==="sampleVinCheck") {
+      if (busy || files.size || typedVin || input.value.trim()) return;
+      typedVin=sampleVin(carById.get("C101"));
+      stage();
+      $("composer").requestSubmit();
+      return;
+    }
     input.value=e.target.textContent+". ";
     input.focus();resize();
   };
@@ -266,11 +273,15 @@ export function setupGuide($,config,openTools) {
     const box=$("vinApproval");
     $("approvalTitle").textContent=match==="different"?"The VINs don’t match":"Check this VIN?";
     $("approvalText").textContent=(match==="different"?"You entered "+original+". The photo shows ":"")+vin;
-    source.value=example?"demo":"live";
+    const peerAvailable=auditPeerAvailable(location.href);
+    source.value=example || !peerAvailable?"demo":"live";
     source.onchange=()=>{
       const live=source.value==="live";
-      $("confirmVin").disabled=live && example;
-      $("vinDestination").textContent=live?(example?"Use Sample data for this example.":"This sends the VIN to "+ORIGINS.auditNodeOrigin+" and NHTSA."):"Use sample records. Only the drivetrain label goes to "+ORIGINS.auditNodeOrigin+". No live VIN lookup.";
+      $("confirmVin").disabled=live && (example || !peerAvailable);
+      $("vinDestination").textContent=live
+        ?(example?"Use Sample data for this example.":!peerAvailable?auditNotConfigured:"This sends the VIN to "+ORIGINS.auditNodeOrigin+" and NHTSA.")
+        :peerAvailable?"Use sample records. Only the drivetrain label goes to "+ORIGINS.auditNodeOrigin+". No live VIN lookup."
+          :"Use local sample records. No VIN or label is sent to an audit site.";
     };
     source.onchange();
     box.hidden=false;
@@ -285,7 +296,7 @@ export function setupGuide($,config,openTools) {
         resolve(mode);
       }
       $("declineVin").onclick=()=>finish(null);
-      $("confirmVin").onclick=()=>finish(source.value);
+      $("confirmVin").onclick=()=>{if (!$("confirmVin").disabled) finish(source.value);};
     });
   }
 
@@ -302,7 +313,7 @@ export function setupGuide($,config,openTools) {
       send:async(vins,signal,mode)=>{
         const response=await api(mode).send(vins,signal,record);
         const drive=response?.audits?.[0]?.decoded?.drivetrain;
-        if (mode==="demo" && drive) await approvedAudit({drive,signal,record});
+        if (mode==="demo" && drive && auditPeerAvailable(location.href)) await approvedAudit({drive,signal,record});
         return response;
       },
       emit:event=>{if(event.kind==="reading") working("Reading "+photos[event.index].label.toLowerCase());}});
@@ -315,7 +326,6 @@ export function setupGuide($,config,openTools) {
     if (busy) return;
     const key=$("guideKey").value.trim();
     const model=picker.value;
-    if (!config?.chat && !key) {$("guideKey").focus();return error("Enter your OpenRouter key to use "+models[model]+".");}
     let parsed;
     try {parsed=splitVin(input.value);} catch(e) {return error(e.message);}
     if (typedVin && parsed.vin && typedVin!==parsed.vin) return error("The attached and typed VINs differ. Choose one to check.");
@@ -323,6 +333,8 @@ export function setupGuide($,config,openTools) {
     const photos=[...files.values()];
     if (!parsed.text && !vin && !photos.length) return input.focus();
     const text=parsed.vin?parsed.text.replaceAll("[VIN]","").trim():parsed.text;
+    const onlyVin=!!vin && !text && !photos.length;
+    if (!onlyVin && !config?.chat && !key) {$("guideKey").focus();return error("Enter your OpenRouter key to use "+models[model]+".");}
     const display=text || (vin?"Check this VIN":photos.map(p=>p.label).join(" · "));
     const bubble=userBubble(text,photos,vin);
     const trace=[];
@@ -336,6 +348,15 @@ export function setupGuide($,config,openTools) {
       if (vin || photos.length) {
         evidence=await inspect(vin,photos,key,record);
         thread.append(el("div",evidence,"check-result"));
+      }
+      if (onlyVin) {
+        const previous=turns.at(-1)?.reply;
+        const reply={message:"",cars:[],memory:previous?.memory,preferences:previous?.preferences};
+        if (trace.length) replyBubble(reply,model,trace);
+        turns.push({display,evidence,reply,model,trace});
+        remember();
+        typedVin="";stage();working();
+        return;
       }
       working(models[model]+" is thinking");
       const params=new URLSearchParams(location.search);

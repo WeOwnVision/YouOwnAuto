@@ -6,9 +6,26 @@ import { askGuide,catalogLink } from "./advisor.js";
 const main="carproof_concierge", peer="carproof_audit_node";
 const base=new URL("../",import.meta.url).href;
 
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const auditNotConfigured = "The public VIN audit site is not configured. Use Sample data for this demo.";
+
+// A public build must never send a VIN or open a bridge to a visitor's local machine.
+export function auditPeerAvailable(siteUrl=base, auditOrigin=ORIGINS.auditNodeOrigin) {
+  try {
+    const site=new URL(siteUrl), audit=new URL(auditOrigin);
+    if (audit.origin!==auditOrigin || site.origin===audit.origin) return false;
+    if (loopback.has(audit.hostname)) return loopback.has(site.hostname);
+    return audit.protocol==="https:";
+  } catch {
+    return false;
+  }
+}
+
+
 // A bounded runner for the guide. The published network determines available agents
 // and website actions. Only the browser owns the approval, key and raw VINs.
 async function runNetwork({question,answer,audit,signal,record=()=>{}}) {
+  if (audit && !auditPeerAvailable(globalThis.location?.href ?? base)) throw Error(auditNotConfigured);
   const engine=new Engine({originUrl:base,sandboxWorkerUrl:new URL("runtime/sandbox-worker.js",base).href});
   let consent=false;
   engine.onConsent=info=>{
