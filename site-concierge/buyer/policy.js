@@ -7,7 +7,7 @@ export const openRouterChatUrl = OpenRouterConnect.ROUTER+"/chat/completions";
 export const freeModel = OpenRouterConnect.MODEL;
 export const models = {
   "openai/gpt-6-luna":"GPT-6 Luna",
-  "meta/muse-ember-1.1:free":"Muse Ember 1.1",
+  "meta/muse-ember-1.1":"Muse Ember 1.1",
   "anthropic/claude-haiku-5.5":"Claude Haiku 5.5",
   [defaultModel]:"Qwen 3.8 Flash",
   [freeModel]:"Gemma 4 31B (free)"

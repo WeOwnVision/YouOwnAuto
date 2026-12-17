@@ -208,7 +208,7 @@ test("the question limit also enforces one and only one shortlist retry",async t
 
 test("a question-only recommendation is repaired once on the chosen model, preserving the buyer's needs",async t=>{
   const calls=[];
-  const input={message:"Suggest two cars for me",model:"meta/muse-ember-1.1:free",memory:"Cold winters and a tight parking space."};
+  const input={message:"Suggest two cars for me",model:"meta/muse-ember-1.1",memory:"Cold winters and a tight parking space."};
   t.mock.method(globalThis,"fetch",async (url,options)=>{
     assert.equal(url,"./api/buyer/chat");
     calls.push(JSON.parse(options.body));
