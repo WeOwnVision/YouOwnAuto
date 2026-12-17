@@ -21,8 +21,11 @@ export function compareAwd(value) {
   return drive ? "unclear" : "unchecked";
 }
 
+// The sample market's body styles. Older NHTSA classes (CAR, MPV, TRUCK) are no longer listing values.
+export const BODY_STYLES = ["SUV","SEDAN","HATCHBACK","COUPE","CONVERTIBLE","WAGON","PICKUP","MINIVAN","VAN"];
+
 export function targets(search, budget, bodyStyle="SUV", requireAwd=true) {
-  if (!["SUV","CAR","MPV","TRUCK"].includes(bodyStyle)) throw Error("Invalid vehicle type");
+  if (!BODY_STYLES.includes(bodyStyle)) throw Error("Invalid vehicle type");
   if (!Array.isArray(search?.results) || !Number.isFinite(budget) || budget <= 0) throw Error("Invalid search");
   const cars = [], excluded = [], seen = new Set();
   let open = search.truncated !== false;

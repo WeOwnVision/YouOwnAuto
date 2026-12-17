@@ -1,0 +1,33 @@
+.listings-note { margin: 0 0 16px; color: var(--ink-2); max-width: 70ch; }
+.listings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 16px; }
+.listing-card { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; transition: border-color 0.15s ease; }
+.listing-card:hover { border-color: var(--ink); }
+.listing-tag { margin: 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-2); }
+.listing-title { margin: 0; font-family: var(--font-display); font-size: 21px; font-weight: 600; }
+.listing-price { margin: 0; font-family: var(--font-mono); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.listing-meta { margin: 0; color: var(--ink-2); font-size: 13px; }
+.listing-vin { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.listing-link { margin-top: auto; padding-top: 8px; color: var(--ink); font-size: 13px; font-weight: 500; }
+
+/* Card layout with the body-damage diagram */
+.listing-card { flex-direction: row; gap: 14px; align-items: stretch; }
+.listing-main { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.listing-damage { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 78px; flex: none; }
+.listing-damage svg { width: 78px; height: auto; }
+.damage-badge { margin: 0; font-size: 11px; font-weight: 600; text-align: center; line-height: 1.25; color: var(--ink-2); }
+.damage-badge[data-level="moderate"], .damage-badge[data-level="major"] { color: var(--risk); }
+.damage-badge[data-level="none"] { color: var(--ok); }
+.damage-parts { margin: 0; font-size: 12px; color: var(--ink-2); }
+.damage-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
+.damage-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #b9b5a8; }
+.swatch-original, .p-original { fill: #e8e6df; background: #e8e6df; }
+.swatch-painted, .p-painted { fill: #f2b64c; background: #f2b64c; border-color: #b9790a; }
+.swatch-replaced, .p-replaced { fill: #d9503a; background: #d9503a; border-color: #8f2412; }
+.diagram-panel { stroke: #8f8b7d; stroke-width: 1; }
+.diagram-panel.p-painted { stroke: #b9790a; }
+.diagram-panel.p-replaced { stroke: #8f2412; }
+.diagram-glass { fill: #b8c4cf; stroke: #8f8b7d; stroke-width: 1; }
+.diagram-wheel { fill: #3a3d42; }
+.listing-title-link { color: inherit; text-decoration: none; }
+.listing-title-link:hover { text-decoration: underline; }

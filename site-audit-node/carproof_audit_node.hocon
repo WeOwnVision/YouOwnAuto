@@ -1,4 +1,4 @@
-# CarProof NHTSA Audit Node — Independent public VIN & ClaimDiff utility node.
+# YourOwnAuto NHTSA Audit Node — Independent public VIN & ClaimDiff utility node.
 # Source of truth for carproof_audit_node.network.json.
 {
     "metadata": {
@@ -23,7 +23,7 @@
 
     "commondefs": {
         "replacement_strings": {
-            "site_name": "CarProof NHTSA Audit Node",
+            "site_name": "YourOwnAuto NHTSA Audit Node",
 
             "grounding_rules": """
 Facts come only from website_* tool results and from this conversation.

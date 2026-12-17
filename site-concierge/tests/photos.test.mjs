@@ -5,7 +5,9 @@ import {buyerCars,carById,gallery,generatedVin,sampleBatch,sampleCars,sampleOnly
 import {vinOf,verifyReport} from "../lib/vin-evidence.js";
 import {CATALOG} from "../data/catalog.js";
 import {VehicleResearch} from "../lib/vehicle-research.js";
-import {selectVehicle} from "../buyer/sample-catalog.js";
+import {selectVehicle,marketModel} from "../buyer/sample-catalog.js";
+import {listedYear} from "../buyer/market.js";
+import {BRANDS} from "../data/brands.js";
 import {personalDecision} from "../buyer/presentation.js";
 import {engineOptions,matchesEngine} from "../lib/engine-options.js";
 import {investigate} from "../buyer/flow.js";
@@ -13,6 +15,8 @@ import {photoMessages,parsePhoto,checkBuyerPhoto} from "../buyer/vision.js";
 import {defaultModel,localDecision} from "../buyer/policy.js";
 
 const consent={gallery:true,listingVins:true,model:true,photo:true};
+// Realistic asking prices go well above the old demo's $22,000 cap, so sample-dealer tests lift the budget.
+const anyBudget={budget:Number.MAX_SAFE_INTEGER};
 const vin="5N1AT2MV8KC000001";
 const photo=(number=vin)=>parsePhoto(JSON.stringify({kind:"vin",vin:number,comment:"Visible plate."}));
 const badge=parsePhoto(JSON.stringify({kind:"badge",badge:"AWD",vin,comment:"Visible emblem."}));
@@ -35,27 +39,37 @@ test("the seller returns the chosen vehicle’s photo reference without an OCR a
   }
 });
 
-test("all catalog makes, models and years can be selected with a corresponding sample record",async()=>{
+test("every model of the sample market is listed, and every listing is a real catalog model year with its own VIN",async()=>{
   const key=(make,model,year)=>[make.toUpperCase(),model,year].join("|");
-  const expected=new Set();
+  const models=new Set(),years=new Set();
+  // The sample market skips commercial vehicles, concept cars and model years that cannot be used yet.
   for (const [make,rows] of Object.entries(CATALOG.makes)) {
-    for (const {model,years} of VehicleResearch.expandCatalog(make,rows,CATALOG).models)
-      for (const year of years) expected.add(key(make,model,year));
+    const name=BRANDS.find(b=>b.make===make).name;
+    for (const {model,years:range,types} of VehicleResearch.expandCatalog(make,rows,CATALOG).models)
+      if (marketModel(name,model,types)) {
+        // A model sold only as a 2027 has no used listing yet.
+        for (const year of range) if (listedYear(year)) {
+          models.add(key(make,model,""));
+          years.add(key(make,model,year));
+        }
+      }
   }
-  assert.equal(carById.size,expected.size);
-  assert.equal(new Set(buyerCars.map(c=>c.vin)).size,expected.size);
+  // Popular models have several listings per model year and rare ones fewer, but no market model disappears.
+  assert.equal(new Set(buyerCars.map(c=>key(c.claimed.make,c.claimed.model,""))).size,models.size);
+  assert.equal(carById.size,buyerCars.length);
+  assert.equal(new Set(buyerCars.map(c=>c.vin)).size,buyerCars.length);
   const records=await sampleBatch(buyerCars.map(c=>c.vin));
   const makes=Map.groupBy(buyerCars,c=>c.claimed.make);
   for (const [i,car] of buyerCars.entries()) {
     const {make,model,year}=car.claimed;
-    assert.ok(expected.delete(key(make,model,year)));
-    assert.equal(selectVehicle(makes.get(make),car.claimed,"car"),car);
+    assert.ok(years.has(key(make,model,year)),car.id);
+    const picked=selectVehicle(makes.get(make),car.claimed,"car");
+    assert.deepEqual([picked.claimed.model,picked.claimed.year],[model,year],car.id);
     assert.equal(vinOf(car.vin),car.vin);
     if (sampleOnly(car.id)) assert.ok(generatedVin(car.vin));
     const d=records.audits[i].decoded;
     assert.equal(key(d.make,d.model,d.year),key(make,model,year));
   }
-  assert.equal(expected.size,0);
 });
 
 test("a model is reachable from another year and a year change respects the requested year",()=>{
@@ -66,17 +80,22 @@ test("a model is reachable from another year and a year change respects the requ
 });
 
 test("sample dealer checks and receipts stay in the chosen vehicle class",async()=>{
-  for (const style of ["CAR","TRUCK","MPV"]) {
-    const car=buyerCars.find(c=>c.bodyStyle===style);
+  // Pickups are mostly sold as 4WD, so each class compares against its own drivetrain claim.
+  for (const [style,drive] of [["SEDAN","AWD"],["PICKUP","4WD"],["MINIVAN","AWD"]]) {
+    const car=buyerCars.find(c=>c.bodyStyle===style && c.claimed.drivetrain===drive && sampleOnly(c.id));
+    assert.ok(car,style);
+    const requireAwd=drive==="AWD";
     await assert.rejects(sendLive([car.vin]),/Sample data/);
     const api=services({branch:"a",model:"local",mode:"demo",targetId:car.id,photoKind:"vin_photo"});
-    const r=await investigate({...api,consent});
+    const r=await investigate({...api,consent,...anyBudget,requireAwd});
     assert.equal(r.focus.car.id,car.id);
     assert.equal(r.documents[0].doc.transcription,car.vin);
-    assert.equal(r.rows.length,7);
+    // Seven peers when the class has that many models; AWD cars only compare with other AWD claims.
+    const peers=new Set(buyerCars.filter(c=>c.bodyStyle===style && (!requireAwd || c.claimed.drivetrain==="AWD")).map(c=>c.claimed.make+c.claimed.model));
+    assert.equal(r.rows.length,Math.min(7,peers.size));
     assert.ok(r.rows.every(row=>row.car.bodyStyle===style && row.audit.identity));
-    assert.ok(await verifyReport(r.search,22000,r.reports[0].report,style));
-    assert.ok(!await verifyReport(r.search,22000,r.reports[0].report));
+    assert.ok(await verifyReport(r.search,anyBudget.budget,r.reports[0].report,style,requireAwd));
+    assert.ok(!await verifyReport(r.search,anyBudget.budget,r.reports[0].report,undefined,requireAwd));
   }
 });
 
@@ -205,7 +224,7 @@ test("an engine preference reaches the buyer agent and receipts without changing
   assert.deepEqual(engines.map(o=>o.hp),[181,248,382,473]);
   const enginePreference=engines[2];
   const api=services({branch:"c",model:"local",mode:"demo",targetId:target.id});
-  const r=await investigate({...api,consent,enginePreference});
+  const r=await investigate({...api,consent,...anyBudget,enginePreference});
   assert.equal(r.decisions[0].state.preferredEngine,enginePreference.label);
   assert.deepEqual(r.enginePreference,enginePreference);
   assert.equal(r.focus.audit.drive,"4x2");
@@ -218,7 +237,7 @@ test("generated VINs stay in the sample provider, including the final year of a 
   await assert.rejects(sendLive([target.vin]),/Sample data/);
   const response=await sampleBatch([target.vin]);
   assert.equal(response.audits[0].decoded.year,2026);
-  const r=await investigate({...services({branch:"b",model:"local",mode:"demo",targetId:target.id,photoKind:"badge_photo"}),consent});
+  const r=await investigate({...services({branch:"b",model:"local",mode:"demo",targetId:target.id,photoKind:"badge_photo"}),consent,...anyBudget});
   assert.equal(r.focus.car.id,target.id);
   assert.equal(r.documents[0].doc.type,"badge");
   assert.equal(new Set(r.rows.map(row=>row.car.claimed.model)).size,7);
@@ -229,7 +248,7 @@ test("all listings request their own photo and stay inside the original check bu
     const api=services({branch:"a",model:defaultModel,mode:"demo",targetId:car.id,photoKind:"vin_photo",
       resolvePhoto:()=>{throw Error("No external calls in tests");}});
     let reads=0;
-    const result=await investigate({...api,consent,decide:localDecision,approveNew:()=>true,
+    const result=await investigate({...api,consent,...anyBudget,decide:localDecision,approveNew:()=>true,
       inspectPhoto:async(doc,selected)=>{
         assert.equal(doc.sample,"vin");
         assert.equal(selected.id,car.id);

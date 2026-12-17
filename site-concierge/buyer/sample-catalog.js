@@ -2,6 +2,9 @@ import { CATALOG } from "../data/catalog.js";
 import { BRANDS } from "../data/brands.js";
 import { VehicleResearch } from "../lib/vehicle-research.js";
 import { vinOf } from "../lib/vin-evidence.js";
+import { listedYear, listing, profile } from "./market.js";
+import { copies, tierOf } from "./popularity.js";
+import { unit } from "./damage.js";
 
 // Stable fixture numbers, make, model and the years represented by this sample dealer.
 // Only model years present in the site's vPIC catalog are eligible.
@@ -51,11 +54,13 @@ const models = [
 
 // Deliberately fictional identifiers. Keep the VIN year code and check digit valid
 // so the demo uses exactly the same local validation as a real vehicle.
-function demoVin(code,year) {
+// A second listing of the same model year changes the plant letter, so each VIN stays unique.
+function demoVin(code,year,copy=0) {
   const yearCode="ABCDEFGHJKLMNPRSTVWXY123456789"[(year-1980)%30];
+  const plant="ABCDEFGHJKLMNPRSTUVWXYZ"[copy];
   for (const check of "0123456789X") {
     const vin=code<100 ? "CPTEST"+code+check+yearCode+"A"+year+code
-      : "CPDEMAAA"+check+yearCode+"A"+String(year).slice(-2)+String(code).padStart(4,"0");
+      : "CPDEMAAA"+check+yearCode+plant+String(year).slice(-2)+String(code).padStart(4,"0");
     if (vinOf(vin)) return vin;
   }
   throw Error("Invalid sample VIN for "+code+" / "+year);
@@ -67,14 +72,15 @@ export function moreSamples(originals) {
     const rows=CATALOG.makes[make.toUpperCase()].filter(([name])=>name===model);
     const [entry]=VehicleResearch.expandCatalog(make,rows,CATALOG).models;
     if (!entry) continue;
+    const spec=profile(make,model,entry.types);
+    if (!spec) continue;
     for (const year of entry.years) {
-      if (year<first || year>last || originals.some(({claimed:c})=>c.make===make && c.model===model && c.year===year)) continue;
-      // Prices, usage and drivetrain outcomes are fictional test inputs, not valuations.
-      const age=last-year;
-      const city=originals[(code+year)%originals.length].city;
-      const car={id:"S"+code+"-"+year,vin:demoVin(code,year),bodyStyle:"SUV",city,
-        askingPrice:21850-age*950-(code%8)*150,mileage:(2026-year)*9100+16000+(code%9)*700,
-        claimed:{make,model,year,drivetrain:"AWD"}};
+      if (!listedYear(year) || year<first || year>last || originals.some(({claimed:c})=>c.make===make && c.model===model && c.year===year)) continue;
+      // Prices, usage, damage and drivetrain outcomes are fictional test inputs, not valuations.
+      const sale=listing({make,model,year,code,spec:{...spec,body:"SUV"},forceAwdClaim:true});
+      const car={id:"S"+code+"-"+year,vin:demoVin(code,year),bodyStyle:"SUV",city:sale.city,
+        askingPrice:sale.askingPrice,mileage:sale.mileage,damageLevel:sale.damageLevel,bodyWork:sale.bodyWork,
+        engine:sale.engine,claimed:{make,model,year,drivetrain:"AWD"}};
       const drive=make==="Jeep"?"4WD":["AWD","AWD","4x2","AWD","4WD"][(code+year)%5];
       samples.push({car,drive});
     }
@@ -92,21 +98,34 @@ export function catalogSamples(existing) {
   for (const {name:make,make:brand} of BRANDS) {
     const catalog=VehicleResearch.expandCatalog(brand,CATALOG.makes[brand],CATALOG);
     for (const {model,years,types} of catalog.models) {
+      // Count every model, even one a used-car site would not sell, so ids stay stable.
       code++;
-      const bodyStyle=types[0].toUpperCase();
-      for (const year of years) {
-        const claimed={year,make,model,drivetrain:"AWD"};
-        if (included.has(key(claimed))) continue;
-        const age=Math.max(0,2026-year);
-        const car={id:"D"+code+"-"+year,vin:demoVin(code,year),bodyStyle,claimed,
-          city:existing[(code+year)%7].city,askingPrice:21750-age*550-(code%10)*175,
-          mileage:age*7200+12000+(code%10)*900};
-        samples.push({car,drive:["4x2","AWD","4WD","AWD"][(code+year)%4]});
+      const spec=profile(make,model,types);
+      if (!spec) continue;
+      // Popular models get several listings per model year, rare ones few or none (see popularity.js).
+      const tier=tierOf(make,model);
+      const listed=years.filter(listedYear);
+      const newest=Math.max(...listed);
+      for (const year of listed) {
+        // The scenario cars (C and S) are the first listing of their model year.
+        const first=included.has(key({year,make,model}))?1:0;
+        const total=copies(tier,year,unit(code,year,300),year===newest);
+        for (let copy=first; copy<total; copy++) {
+          const sale=listing({make,model,year,code,spec,variant:copy});
+          const claimed={year,make,model,drivetrain:sale.drivetrain};
+          const car={id:"D"+code+"-"+year+(copy?"-"+(copy+1):""),vin:demoVin(code,year,copy),bodyStyle:sale.bodyStyle,claimed,
+            city:sale.city,askingPrice:sale.askingPrice,mileage:sale.mileage,engine:sale.engine,
+            damageLevel:sale.damageLevel,bodyWork:sale.bodyWork};
+          samples.push({car,drive:sale.truth});
+        }
       }
     }
   }
   return samples;
 }
+
+// Does the catalog row belong in the used-car market at all? Mirrors catalogSamples and moreSamples.
+export function marketModel(make,model,types) { return !!profile(make,model,types); }
 
 // A year change keeps the model when possible. Browsing by make/model always
 // exposes every model, even one only sold outside the currently selected year.
@@ -122,6 +141,8 @@ export function selectVehicle(cars,{year,make,model},changed) {
 // A search is scoped to the chosen listing and six nearby model-year/price peers.
 // Use one vehicle per model so that changing a year does not flood the alternatives.
 export function comparisonGroup(focus,cars) {
+  const awd=car=>car.claimed.drivetrain==="AWD";
+  if (awd(focus)) cars=cars.filter(awd);
   const distance=car=>Math.abs(car.claimed.year-focus.claimed.year)*1000+Math.abs(car.askingPrice-focus.askingPrice);
   const result=[focus];
   const names=new Set([focus.claimed.make+" "+focus.claimed.model]);

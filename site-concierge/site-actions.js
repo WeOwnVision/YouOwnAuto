@@ -1,8 +1,12 @@
-// Registers CarProof Research operations with the browser agent runtime.
+// Registers YourOwnAuto operations with the browser agent runtime.
 // VIN decoding and seller-claim checks are intentionally NOT local agent tools here:
-// the agent delegates them cross-origin to the CarProof NHTSA Audit Node via links.json.
+// the agent delegates them cross-origin to the YourOwnAuto NHTSA Audit Node via links.json.
 import { App } from "./script.js";
 import { VehicleResearch } from "./lib/vehicle-research.js";
+import { BODY_STYLES, DRIVETRAINS, FUELS, SORTS, getListing, searchListings } from "./listing-search.js";
+
+// The sample listings are generated on first use, not on page load (about 9,000 cars).
+const sampleCars = () => import("./buyer/demo.js").then((m) => m.buyerCars);
 
 let receiptRecorder = null;
 
@@ -142,6 +146,53 @@ class ResearchActions {
         },
       },
       execute: wrapAction("website_compare_models", (args) => App.page.compareModels(args, true)),
+    });
+
+    actions.register({
+      name: "search_listings",
+      description:
+        "Search the site's SYNTHETIC used-car sample listings (fictional dealer). All filters optional. Returns short rows (id, price, mileage, city, seller-claimed drivetrain, engine, fuel, damage level, link) and a summary of all matches; when nothing matches, which filter to relax.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          query: { type: "string", maxLength: 60, description: "Words in make, model, city or engine." },
+          make: MODEL_YEAR.make,
+          model: MODEL_YEAR.model,
+          bodyStyle: { type: "string", enum: BODY_STYLES },
+          minYear: { type: "integer", minimum: 2000, maximum: 2026 },
+          maxYear: { type: "integer", minimum: 2000, maximum: 2026 },
+          minPrice: { type: "integer", minimum: 0 },
+          maxPrice: { type: "integer", minimum: 0, description: "USD." },
+          maxMileage: { type: "integer", minimum: 0 },
+          minMpg: { type: "integer", minimum: 1, maximum: 150, description: "Combined miles per US gallon; electric cars have no mpg." },
+          drivetrain: { type: "string", enum: DRIVETRAINS, description: "As the seller claims it." },
+          fuel: { type: "string", enum: FUELS },
+          maxDamage: { type: "string", enum: ["none", "minor", "moderate", "major"], description: "Worst damage record allowed." },
+          state: { type: "string", minLength: 2, maxLength: 2, description: "US state code, e.g. OH." },
+          sort: { type: "string", enum: SORTS, description: "Default price_asc. recommended: newer, fewer miles and less damage first. mpg_desc: best fuel economy first." },
+          limit: { type: "integer", minimum: 1, maximum: 20, description: "Default 8." },
+          offset: { type: "integer", minimum: 0, description: "For the next page." },
+        },
+      },
+      execute: wrapAction("website_search_listings", async (args) => searchListings(args, await sampleCars())),
+    });
+
+    actions.register({
+      name: "get_listing",
+      description:
+        "One SYNTHETIC sample listing in full, by id from website_search_listings or by VIN: VIN, engine detail, every repainted or replaced panel, links, and how its price compares with the same model in neighbouring years.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          id: { type: "string", maxLength: 24, description: "Listing id, e.g. D926-2021-3." },
+          vin: { type: "string", minLength: 17, maxLength: 17 },
+        },
+      },
+      execute: wrapAction("website_get_listing", async (args) => getListing(args, await sampleCars())),
     });
 
     actions.register({

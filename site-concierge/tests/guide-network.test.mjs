@@ -15,6 +15,8 @@ import { verifyReport } from "../lib/vin-evidence.js";
 const base="http://127.0.0.1:8080";
 const partner=ORIGINS.auditNodeOrigin;
 const vin="5N1AT2MV8KC000001";
+const corolla={make:"Toyota",model:"Corolla",fit:"Small",tradeoff:"Cargo space"};
+let chatCars=[corolla];
 
 // Run the published networks and action registry in Node. Replace browser module
 // loading, the iframe transport and external services with in-memory fixtures.
@@ -22,15 +24,14 @@ function setup(t,missing,siteUrl=base) {
   const previous=Object.getOwnPropertyDescriptor(globalThis,"location");
   Object.defineProperty(globalThis,"location",{configurable:true,value:{href:siteUrl}});
   t.after(()=>previous?Object.defineProperty(globalThis,"location",previous):delete globalThis.location);
-  const files=[],calls=[],trace=[],bridge=new Map();
+  const files=[],calls=[],trace=[],bridge=new Map(),listingArgs=[];
   registerActions({register:def=>bridge.set(def.name,def)});
   t.mock.method(globalThis,"fetch",async (url,options)=>{
     if (url==="./api/buyer/chat") {
       const input=JSON.parse(options.body);
       assert.equal(input.catalog,"2026-12-01");
       assert.ok(!options.body.includes(vin));
-      return Response.json({message:"One compact option.",memory:"",cars:[
-        {make:"Toyota",model:"Corolla",fit:"Small",tradeoff:"Cargo space"}]});
+      return Response.json({message:"One compact option.",memory:"",cars:chatCars});
     }
     const {origin,pathname}=new URL(url);
     assert.ok([base,partner].includes(origin));
@@ -44,11 +45,17 @@ function setup(t,missing,siteUrl=base) {
     const compiled=await this._compile(base,manifest,manifest.networks[0],{isTop:true});
     this.top={...compiled,manifest,base};
     const scope={base,network:compiled.network.name};
-    for (const [name,result] of [
+    const text={type:"string"},number={type:"integer"};
+    for (const [name,result,properties=({make:text,query:text})] of [
       ["get_site_state",{modelCatalog:{date:"2026-12-01"},privateVin:vin}],
-      ["search_models",{ok:true,models:[{model:"Corolla"}]}]
+      ["search_models",{ok:true,models:[{model:"Corolla"}]}],
+      ["search_listings",{ok:true,synthetic:true,total:4,results:[
+        {id:"D1-2020",year:2020,price:15995,mileage:61000,city:"Dayton, OH",claimedDrivetrain:"FWD",engine:"1.8 L 4-cyl · 139 hp",damage:"none",url:"./listing.html?id=D1-2020"},
+        {id:"D1-2019",year:2019,price:14495,mileage:70000,city:"Tulsa, OK",claimedDrivetrain:"FWD",engine:null,damage:"minor",url:"javascript:alert(1)"}]},
+        {make:text,model:text,maxDamage:text,sort:text,limit:number,maxPrice:number,drivetrain:text,minYear:number,maxYear:number}]
     ]) this.actions.register(scope,{name,description:name,effect:"read",
-      inputSchema:{type:"object",properties:{make:{type:"string"},query:{type:"string"}},additionalProperties:false},execute:()=>result});
+      inputSchema:{type:"object",properties,additionalProperties:false},
+      execute:args=>{if (name==="search_listings") listingArgs.push(args);return result;}});
   });
   t.mock.method(ActionBridgeClient.prototype,"connect",async()=>{});
   t.mock.method(ActionBridgeClient.prototype,"dispose",()=>{});
@@ -59,7 +66,7 @@ function setup(t,missing,siteUrl=base) {
     if (payload.name==="batch_audit_vins") return {ok:true,audits:[{vin:payload.args.items[0].vin,unique:"fixture-64"}]};
     return bridge.get(payload.name).execute(payload.args);
   });
-  return {files,calls,trace,record:item=>trace.push(item)};
+  return {files,calls,trace,listingArgs,record:item=>trace.push(item)};
 }
 
 test("only the approved sample label goes through the published peer in the calling engine",async t=>{
@@ -82,15 +89,32 @@ test("the real batch path accepts results from the reader and keeps the VIN out 
 });
 
 test("declining a VIN allows normal recommendations without contacting the partner",async t=>{
-  const {files,calls,record,trace}=setup(t);
+  const {files,calls,record,trace,listingArgs}=setup(t);
   const result=await checkBuyerPhoto({mode:"live",consent:true,listingVin:vin,reviewVin:async()=>null,
     send:vins=>approvedAudit({vins,record})});
   assert.equal(result.approved,false);
-  const reply=await guideTurn({message:"Something easy to park."},{chat:true},"",record);
+  const reply=await guideTurn({message:"Something easy to park.",preferences:{maxUsd:18000,requireAwd:false}},{chat:true},"",record);
   assert.ok(reply.cars[0].catalogMatch);
   assert.ok(!files.some(url=>url.startsWith(partner)));
   assert.equal(calls.length,0);
-  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models"]);
+  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models","website_search_listings"]);
+  // The code asks for the suggested model inside the buyer's budget; the model never chose this read.
+  assert.deepEqual(listingArgs,[{make:"Toyota",model:"Corolla",maxDamage:"minor",sort:"recommended",limit:3,maxPrice:18000}]);
+  const {listings}=reply.cars[0];
+  assert.equal(listings.total,4);
+  assert.deepEqual(listings.results.map(r=>r.id),["D1-2020","D1-2019"]);
+  assert.deepEqual(listings.filters,{make:"Toyota",model:"Corolla",damage:"mild",price:"18000"});
+});
+
+test("a trim or year in the chat model's wording still gets the catalog check and listings",async t=>{
+  const {record,trace,listingArgs}=setup(t);
+  chatCars=[{...corolla,model:"Corolla Hybrid LE",year:1983}];
+  t.after(()=>{chatCars=[corolla];});
+  const reply=await guideTurn({message:"Something easy to park."},{chat:true},"",record);
+  assert.equal(reply.cars[0].catalogMatch,true);
+  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models","website_search_listings"]);
+  // The listing search uses the catalog name and drops a year the model was never sold in.
+  assert.deepEqual(listingArgs,[{make:"Toyota",model:"Corolla",maxDamage:"minor",sort:"recommended",limit:3}]);
 });
 
 for (const file of ["carproof_concierge.network.json","carproof_audit_node.network.json"]) {

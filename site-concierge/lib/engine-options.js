@@ -10,6 +10,25 @@ const manufacturer={
   DODGE:"CHRYSLER LLC",CHRYSLER:"CHRYSLER LLC",JEEP:"CHRYSLER LLC",SMART:"MERCEDES-BENZ"
 };
 
+// A (automatic), C (CVT) or M (manual); EPA's "semi-automatic" and "automated manual" are ordinary automatics to a buyer.
+function transmissionCode(text="") {
+  return /continuously/i.test(text)?"C":/^manual/i.test(text)?"M":"A";
+}
+
+const median=list=>{
+  const s=list.filter(n=>n>0).sort((a,b)=>a-b);
+  return s.length?(s.length%2?s[(s.length-1)/2]:(s[s.length/2-1]+s[s.length/2])/2):0;
+};
+
+// EPA's "derived 5-cycle" equations (40 CFR 600.210), which turn raw lab city (FTP) and highway
+// (HWY) results into window-sticker figures; revised from model year 2017. Combined is 55% city, 45% highway.
+export function labelMpg(year,cityLab,highwayLab) {
+  if (!(cityLab>0 && highwayLab>0)) return null;
+  const [a,b,c,d]=year>=2017?[0.004091,1.1601,0.003191,1.2945]:[0.003259,1.1805,0.001376,1.3466];
+  const city=1/(a+b/cityLab),highway=1/(c+d/highwayLab);
+  return {city:Math.round(city),highway:Math.round(highway),combined:Math.round(1/(0.55/city+0.45/highway))};
+}
+
 // Model-year examples from the bundled EPA Test Car List, never a VIN decode.
 export async function engineOptions({make,model,year}) {
   make=VehicleResearch.normalizeMake(make);
@@ -32,15 +51,24 @@ export async function engineOptions({make,model,year}) {
   const matches=new Set(VehicleResearch.assignNames([...new Set(names)],namesake,siblings,make));
   if (!matches.size) for (const name of VehicleResearch.classEpaNames(names,model)) matches.add(name);
   const engines=new Map();
-  rows.forEach(([,hp,liters,cylinders],i)=>{
+  rows.forEach(([,hp,liters,cylinders,trans,gears,,cityLab,highwayLab],i)=>{
     if (!matches.has(names[i]) || !Number.isFinite(liters) || !Number.isFinite(hp)) return;
     const kind=!liters?"Electric":/\bPHEV\b|plug.in hybrid/i.test(names[i])?"PHEV":
       /hybrid|\b[FM]?HEV\b/i.test(names[i])?"Hybrid":"";
     const size=liters?liters.toFixed(1)+" L":"Electric";
     const label=[size,liters?kind:"",hp?hp+" hp":""].filter(Boolean).join(" · ");
-    engines.set(label,{label,liters,cylinders,hp,kind,source:TCL.source});
+    const entry=engines.get(label) || {label,liters,cylinders,hp,kind,source:TCL.source,gearboxes:new Map(),city:[],highway:[]};
+    engines.set(label,entry);
+    // The gearbox EPA tested with this engine. Its drive column is not used: EPA tests one layout per engine family.
+    const box=transmissionCode(trans)+(gears>0?gears:"");
+    entry.gearboxes.set(box,(entry.gearboxes.get(box) || 0)+1);
+    // Lab results of every tested configuration of this engine (electric cars have none).
+    if (liters && cityLab>0 && highwayLab>0) {entry.city.push(cityLab);entry.highway.push(highwayLab);}
   });
-  return [...engines.values()].sort((a,b)=>a.liters-b.liters || a.hp-b.hp);
+  return [...engines.values()].map(({gearboxes,city,highway,...engine})=>({...engine,
+    transmission:[...gearboxes].sort((a,b)=>b[1]-a[1])[0]?.[0] || "",
+    mpg:labelMpg(year,median(city),median(highway))}))
+    .sort((a,b)=>a.liters-b.liters || a.hp-b.hp);
 }
 
 const keyOf=({make,model,year})=>[VehicleResearch.normalizeMake(make),model,year].join("|");

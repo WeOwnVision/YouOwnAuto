@@ -172,6 +172,100 @@ export async function articleSummary(article) {
   return { extract: String(s.extract || ""), url: s.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(article.replace(/ /g, "_"))}` };
 }
 
+/** The first {{...}} template that starts with "{{Infobox" in a piece of wikitext, as text, or "". */
+function infoboxText(wikitext) {
+  const text = String(wikitext || "");
+  const start = text.search(/\{\{\s*Infobox/i);
+  if (start < 0) return "";
+  let depth = 0;
+  for (let i = start; i < text.length - 1; i++) {
+    const two = text.slice(i, i + 2);
+    if (two === "{{") { depth++; i++; }
+    else if (two === "}}") { depth--; i++; if (!depth) return text.slice(start + 2, i - 1); }
+  }
+  return "";
+}
+
+/** Split on "|" that is not inside {{ }} or [[ ]]. */
+function splitTop(text) {
+  const out = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const two = text.slice(i, i + 2);
+    if (two === "{{" || two === "[[") { depth++; i++; }
+    else if (two === "}}" || two === "]]") { depth = Math.max(0, depth - 1); i++; }
+    else if (text[i] === "|" && !depth) { out.push(text.slice(from, i)); from = i + 1; }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
+const LIST_TEMPLATES = /^(unbulleted list|ubl|plainlist|plain list|flatlist|hlist|bulleted list|ublist)$/i;
+const KEEP_TEMPLATES = /^(nowrap|small|lang)$/i;
+
+/** Infobox value → its items as plain text: "{{ubl|[[Ōbu, Aichi]] (plant)|...}}" → ["Ōbu, Aichi (plant)", …]. */
+export function infoboxItems(value) {
+  let t = String(value || "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<ref[^>]*\/>/gi, "")
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n");
+  // Innermost templates first, until none is left.
+  for (let guard = 0; guard < 50 && /\{\{/.test(t); guard++) {
+    t = t.replace(/\{\{([^{}]*)\}\}/g, (_, body) => {
+      const [name, ...args] = splitTop(body).map((s) => s.trim());
+      const values = args.filter((a) => !/^[a-z_ -]+=/i.test(a));
+      if (LIST_TEMPLATES.test(name)) return "\n" + values.join("\n") + "\n";
+      if (KEEP_TEMPLATES.test(name)) return values.at(-1) || "";
+      return "";
+    });
+  }
+  t = t
+    .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1")
+    .replace(/\[https?:\S+\s([^\]]*)\]/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/'{2,}/g, "")
+    .replace(/&nbsp;/g, " ");
+  return t
+    .split(/\n|^\s*\*|\n\s*\*/)
+    .map((s) => s.replace(/^\s*[*:]\s*/, "").replace(/\s+/g, " ").replace(/\s+([,;)])/g, "$1").trim())
+    .filter((s) => s && s !== "*");
+}
+
+/** Fields of the first infobox in the wikitext: { production: [...], assembly: [...], … } (only the ones present). */
+export function parseInfobox(wikitext) {
+  const box = infoboxText(wikitext);
+  if (!box) return {};
+  const fields = {};
+  for (const part of splitTop(box).slice(1)) {
+    const at = part.indexOf("=");
+    if (at < 0) continue;
+    const key = part.slice(0, at).trim().toLowerCase();
+    const items = infoboxItems(part.slice(at + 1));
+    if (key && items.length) fields[key] = items;
+  }
+  return fields;
+}
+
+async function sectionInfobox(article, section) {
+  const q = new URLSearchParams({ action: "parse", page: article, prop: "wikitext", section: String(section), format: "json", formatversion: "2", origin: "*", redirects: "1" });
+  const data = await getJson(`https://en.wikipedia.org/w/api.php?${q.toString()}`);
+  return parseInfobox(data.parse?.wikitext || "");
+}
+
+/**
+ * Facts from the article's infoboxes: the lead one (production, body styles) and, when the
+ * model year's generation has its own section, that one (assembly plants, model years).
+ */
+export async function fetchInfoboxFacts(article, generationSection = null) {
+  const [lead, generation] = await Promise.all([
+    sectionInfobox(article, 0),
+    generationSection ? sectionInfobox(article, generationSection).catch(() => ({})) : Promise.resolve({}),
+  ]);
+  return { lead, generation };
+}
+
 /** Cover first, then the article photos closest to the model year. */
 export function sortWithCover(list, coverName, model, year) {
   const cover = list.filter((p) => p.name === coverName);

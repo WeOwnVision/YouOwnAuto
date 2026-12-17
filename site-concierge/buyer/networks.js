@@ -91,6 +91,30 @@ async function runNetwork({question,answer,audit,signal,record=()=>{}}) {
   return engine.runTurn(question);
 }
 
+// Up to three synthetic sample listings of a suggested model: no or minor damage, newest and least driven first,
+// inside the buyer's stated budget and AWD need. The code picks this read, not the model, so it
+// adds no model call. A failed read leaves the card without listings instead of failing the reply.
+async function sampleListings(read,car,preferences) {
+  const args={make:car.make,model:car.model,maxDamage:"minor",sort:"recommended",limit:3};
+  if (Number.isInteger(car.year) && car.year>=2000 && car.year<=2026) Object.assign(args,{minYear:car.year,maxYear:car.year});
+  if (preferences?.maxUsd) args.maxPrice=preferences.maxUsd;
+  if (preferences?.requireAwd) args.drivetrain="AWD";
+  try {
+    const found=await read("website_search_listings",args);
+    if (!found?.ok) return null;
+    const results=(found.results || []).map(({id,year,price,mileage,city,claimedDrivetrain,engine,mpg,damage,url})=>
+      ({id,year,price,mileage,city,claimedDrivetrain,engine,mpg,damage,url}));
+    // The same needs as filters of the Listings page, for its "See all" link.
+    const filters={make:car.make,model:car.model,damage:"mild"};
+    if (args.maxPrice) filters.price=String(args.maxPrice);
+    if (args.drivetrain) filters.drive=args.drivetrain;
+    if (args.minYear) filters.year=String(args.minYear);
+    return {total:found.total,results,filters};
+  } catch {
+    return null;
+  }
+}
+
 export async function guideTurn(input,config,key,record) {
   let reply;
   const turn=await runNetwork({question:input.message || "Explain the attached vehicle check.",record,
@@ -101,14 +125,17 @@ export async function guideTurn(input,config,key,record) {
       reply=await askGuide({...input,context,catalog:state.modelCatalog?.date},config,key);
       for (const car of reply.cars) {
         car.catalogMatch=false;
-        if (car.model.length>40 || car.make.length>40 || !catalogLink(car)) continue;
-        const rows=await read("website_search_models",{make:car.make,query:car.model,...(car.year?{year:car.year}:{})});
+        // The catalog name behind the chat model's wording ("Mustang GT" is the Mustang).
+        const info=car.model.length>40 || car.make.length>40?null:catalogLink(car);
+        if (!info) continue;
+        const rows=await read("website_search_models",{make:info.make,query:info.model,...(info.year?{year:info.year}:{})});
         const normalize=s=>s.toLowerCase().replace(/[\s-]/g,"");
-        car.catalogMatch=!!rows.ok && rows.models.some(row=>normalize(row.model)===normalize(car.model));
+        car.catalogMatch=!!rows.ok && rows.models.some(row=>normalize(row.model)===normalize(info.model));
+        if (car.catalogMatch) car.listings=await sampleListings(read,{...car,make:info.make,model:info.model,year:info.year},reply.preferences || input.preferences);
       }
       return reply.message;
     }});
-  if (!reply || !turn.text) throw Error("No response from CarProof Guide.");
+  if (!reply || !turn.text) throw Error("No response from YourOwnAuto Guide.");
   return {...reply,message:turn.text};
 }
 

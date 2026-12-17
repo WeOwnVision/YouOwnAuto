@@ -54,7 +54,7 @@ export function setupGuide($,config,openTools) {
     if (body.hidden) {
       body.hidden=false;
       guide.classList.add("expanded");
-      input.placeholder="Message CarProof…";
+      input.placeholder="Message YourOwnAuto…";
       scroll();
     }
   }
@@ -63,7 +63,7 @@ export function setupGuide($,config,openTools) {
     body.hidden=true;
     guide.classList.remove("expanded");
     input.placeholder=pendingReview?"Review the VIN to continue…":busy?"Working on your message…":
-      files.size || typedVin?"Continue with attachments…":turns.length?"Continue your conversation…":"Ask CarProof to find a car…";
+      files.size || typedVin?"Continue with attachments…":turns.length?"Continue your conversation…":"Ask YourOwnAuto to find a car…";
     input.blur();
   }
   function resize() {
@@ -107,6 +107,15 @@ export function setupGuide($,config,openTools) {
     scroll();
   }
   $("guideAuth").hidden=!!config?.chat;
+  // The OpenRouter key survives page changes and reloads in this tab only. It lives in
+  // sessionStorage, which the browser drops when the tab closes. It is never sent anywhere
+  // except OpenRouter and is excluded from chat history, receipts and exports.
+  const keyItem=storageKey+".key";
+  try { $("guideKey").value=sessionStorage.getItem(keyItem)||""; } catch {}
+  $("guideKey").addEventListener("input",()=>{
+    const value=$("guideKey").value.trim();
+    try { value?sessionStorage.setItem(keyItem,value):sessionStorage.removeItem(keyItem); } catch {}
+  });
   input.onfocus=open;
   input.onclick=open;
   input.oninput=()=>{open();resize();error();};
@@ -196,6 +205,29 @@ export function setupGuide($,config,openTools) {
     return bubble;
   }
 
+  // Sample listings under a suggestion. Links go only to this site's listing pages.
+  function listingBlock({total=0,results=[],filters={}}) {
+    const box=el("div","","sample-listings");
+    const head=el("p");
+    head.append(el("b",total?total+" sample listing"+(total===1?"":"s"):"No sample listings"),
+      total?" · no or minor damage, newest and lowest mileage first":" for these needs");
+    box.append(head);
+    const list=el("ul");
+    for (const r of results) {
+      if (!/^\.\/listing\.html\?id=[\w-]+$/.test(String(r.url))) continue;
+      const item=el("li");
+      const link=el("a",[r.year,"$"+Number(r.price).toLocaleString("en-US"),Number(r.mileage).toLocaleString("en-US")+" mi",r.city].join(" · "));
+      link.href=r.url;
+      item.append(link,el("span",[r.claimedDrivetrain,Number.isInteger(r.mpg)?r.mpg+" mpg":"",r.damage==="none"?"no damage":"minor damage"].filter(Boolean).join(" · ")));
+      list.append(item);
+    }
+    if (list.children.length) box.append(list);
+    const all=el("a",total?"See all on the Listings page →":"Browse the Listings page →");
+    all.href="./listings.html?"+new URLSearchParams(Object.entries(filters).filter(([,v])=>typeof v==="string"));
+    box.append(all);
+    return box;
+  }
+
   function replyBubble(reply,model,trace=[],evidence="") {
     const group=el("div","","bubble answer");
     if (reply.message) group.append(el("small",models[model] || models[defaultModel],"answer-model"),el("p",reply.message));
@@ -221,9 +253,18 @@ export function setupGuide($,config,openTools) {
       reason.append(el("b","Why it fits")," · "+car.fit);
       drawback.append(el("b","Trade-off")," · "+car.tradeoff);
       card.append(heading,reason,drawback);
+      if (car.listings) card.append(listingBlock(car.listings));
+      else {
+        // No catalog match or no listing read: still give a way to look for this car.
+        const search=el("a","Search the Listings page for "+name+" →","sample-search");
+        search.href="./listings.html?"+new URLSearchParams({make:info?.make || car.make,...(info?{model:info.model}:{q:car.model})});
+        card.append(search);
+      }
       group.append(card);
     }
-    if (reply.cars.length) group.append(el("small","Suggestions only. Check local prices, availability and equipment.","guide-note"));
+    if (reply.cars.length) group.append(el("small",reply.cars.some(c=>c.listings?.results?.length)
+      ?"Suggestions only. The listings are synthetic samples, not real cars for sale."
+      :"Suggestions only. Check local prices, availability and equipment.","guide-note"));
     if (reply.followUp) group.append(el("p",reply.followUp,"follow-up"));
     if (!reply.cars.length && reply.message && !evidence) {
       const suggest=el("button","Suggest cars and explain why","suggest-now");
@@ -245,7 +286,8 @@ export function setupGuide($,config,openTools) {
     return group;
   }
   // Keep only redacted text for this browser tab. Never persist files, identifiers,
-  // authorization prompts or keys. The model only gets recent turns plus the summary.
+  // authorization prompts or keys in this chat history (the key has its own item above).
+  // The model only gets recent turns plus the summary.
   function remember() {
     turns=turns.slice(-20);
     try { sessionStorage.setItem(storageKey,JSON.stringify(turns)); } catch {}

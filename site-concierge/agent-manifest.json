@@ -1,11 +1,11 @@
 {
-  "brand": "CarProof Research",
+  "brand": "YourOwnAuto",
   "networks": [
     {
       "name": "carproof_concierge",
       "front_man": "concierge_assistant",
       "hocon": "./carproof_concierge.network.json",
-      "description": "Research any car, SUV or truck by brand, model and year: NHTSA recalls, owner complaints, crash-test ratings and EPA fuel economy. Compare model years, and ask the CarProof NHTSA Audit Node to decode a VIN and check a seller's claims.",
+      "description": "Research any car, SUV or truck by brand, model and year: NHTSA recalls, owner complaints, crash-test ratings and EPA fuel economy. Compare model years, and ask the YourOwnAuto NHTSA Audit Node to decode a VIN and check a seller's claims.",
       "tags": [
         "agentified-website",
         "vehicle-research",
@@ -19,7 +19,8 @@
         "Which Subaru models does NHTSA list for 2018?",
         "A seller says their car is an AWD Touring with no recalls. Can the audit node check the VIN I paste?",
         "Inspect the external agentic manifest at http://localhost:8081/carproof_audit_node.",
-        "Find me a 2022 Kia Telluride for sale under $35,000 and book a test drive."
+        "Find sample hybrid SUVs under $25,000 with no damage record and show me the best one in full.",
+        "Find me a real 2022 Kia Telluride for sale under $35,000 and book a test drive."
       ]
     }
   ],
@@ -84,6 +85,8 @@
       "get_model_photos",
       "open_model_page",
       "compare_models",
+      "search_listings",
+      "get_listing",
       "manage_compare",
       "inspect_peer_agent"
     ]

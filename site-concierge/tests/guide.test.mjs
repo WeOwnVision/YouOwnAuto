@@ -105,9 +105,26 @@ test("recommendation cards require a tradeoff and ignore model-provided links",(
   assert.deepEqual(parsed.cars[0],car);
   assert.equal(parsed.cars[1].year,null);
   assert.equal(catalogLink(parsed.cars[0]).href,"./model.html?make=TOYOTA&model=Corolla&year=2019");
-  assert.equal(catalogLink({...car,year:1983}),undefined);
+  // A year the model was not sold in still links to the model, without the year.
+  assert.equal(catalogLink({...car,year:1983}).href,"./model.html?make=TOYOTA&model=Corolla");
   assert.equal(catalogLink({...car,model:"Corolla (imaginary)"}),undefined);
   assert.equal(catalogLink({make:"Togg",model:"T10X"}),undefined);
+});
+
+test("everyday model names from the chat model still find the catalog model",()=>{
+  const name=(make,model,year)=>{const l=catalogLink({make,model,year});return l && [l.model,l.year].filter(Boolean).join(" ");};
+  assert.equal(name("Ford","Mustang GT"),"Mustang");
+  assert.equal(name("Ford","Mustang EcoBoost",2019),"Mustang 2019");
+  assert.equal(name("Ford","Mustang Mach-E"),"Mustang Mach-E");
+  assert.equal(name("Mazda","3"),"Mazda3");
+  assert.equal(name("Mazda","Mazda 3"),"Mazda3");
+  assert.equal(name("BMW","3 Series",2019),"330i 2019");
+  assert.equal(name("Mercedes-Benz","C 300"),"C-Class");
+  assert.equal(name("Toyota","RAV4 Hybrid XLE"),"RAV4");
+  assert.equal(name("Toyota","Corolla Cross"),"Corolla Cross");
+  assert.equal(name("Honda","Civic Type R"),"Civic Type R");
+  assert.equal(name("Toyota","Corolla (imaginary)"),undefined);
+  assert.equal(name("Togg","T10X"),undefined);
 });
 
 test("Qwen reads two images independently, then the buyer chooses a sample VIN lookup",async()=>{

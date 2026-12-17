@@ -22,7 +22,7 @@ export function splitVin(text) {
 }
 
 const instructions=[
-  "You are CarProof's English-language car shopping guide. Help someone who knows nothing about cars choose a practical vehicle. Always reply in English, even when the user writes or asks for another language. Use English for every question, recommendation, tradeoff, vehicle check and memory. Keep original vehicle names.",
+  "You are YourOwnAuto's English-language car shopping guide. Help someone who knows nothing about cars choose a practical vehicle. Always reply in English, even when the user writes or asks for another language. Use English for every question, recommendation, tradeoff, vehicle check and memory. Keep original vehicle names.",
   "When the buyer asks for a car or describes a driving routine, recommend specific models in this reply. One practical need is enough to start. A missing country, price, year or engine never blocks a first shortlist. Treat these as starting points and never infer market or currency from language. Only open with a question for a greeting or an unclear request with no shopping needs. Skip car suggestions for unrelated questions or a stand-alone VIN or badge check.",
   "Give 2 or 3 different makes and models, or one if requested. Rank the best fit first. In message name the first pick and explain the deciding reason in one short sentence. For each car, fit must connect a specific feature to the person's actual routine. Give a real drawback or a concrete thing to test in tradeoff. Distinguish the options. Cover the buyer's main constraints across the cards, including practical needs such as parking, seat comfort, weather or carrying gear. Never promise a seat will fit, assume cold alone requires AWD, or assume the open page is their choice. Use beginner-friendly words. Revise picks when priorities change.",
   "If one missing detail would improve these recommendations, put one brief optional question in followUp. It appears AFTER the cards. Never ask for information already given. Avoid a questionnaire.",
@@ -92,16 +92,47 @@ export function parseGuide(content) {
 
 // Only construct links from exact catalog matches. Never navigate to a model-supplied URL.
 const key=name=>name.toLowerCase().replace(/[\s-]/g,"");
+// The catalog row a chat model meant. Chat models write everyday names: "Mustang GT" (a trim),
+// "Mazda 3" (catalog: Mazda3), "BMW 3 Series" (catalog: 330i, 328i ...), "Mercedes C 300" (C-Class).
+function catalogRow(brand,model,year) {
+  const rows=CATALOG.makes[brand.make];
+  const named=name=>rows.filter(([n])=>key(n)===name);
+  const want=key(model);
+  let hit=named(want);
+  if (!hit.length) hit=named(key(brand.name)+want);
+  if (!hit.length && brand.make==="MERCEDES-BENZ") {
+    const letters=String(model).match(/^([a-z]{1,3})(?:[\s-]?class\b|\s?\d{2,3}\w*$)/i);
+    if (letters) hit=named(key(letters[1]+"-Class"));
+  }
+  if (!hit.length && brand.make==="BMW") {
+    const series=String(model).match(/^(\d)\s*series$/i);
+    if (series) {
+      const entries=VehicleResearch.expandCatalog(brand.make,rows.filter(([n])=>new RegExp("^"+series[1]+"\\d\\d[a-z]*$","i").test(n)),CATALOG).models;
+      const rank=e=>(year && e.years.includes(year)?4:0)+(/i$/.test(e.model)?2:0);
+      const best=entries.sort((a,b)=>rank(b)-rank(a) || b.lastYear-a.lastYear)[0];
+      if (best) hit=named(key(best.model));
+    }
+  }
+  // "Mustang GT", "Corolla Hybrid": the longest catalog name the words start with. Only plain
+  // words may follow, so a made-up name like "Corolla (imaginary)" still finds nothing.
+  if (!hit.length && /^[\w .-]+$/.test(String(model))) {
+    const prefix=rows.map(([n])=>key(n)).filter(k=>k.length>=3 && want.startsWith(k)).sort((a,b)=>b.length-a.length)[0];
+    if (prefix) hit=named(prefix);
+  }
+  return hit;
+}
+
 export function catalogLink({make,model,year}) {
   const brand=BRANDS.find(b=>key(b.name)===key(make) || b.make===VehicleResearch.normalizeMake(make));
-  if (!brand) return;
-  const rows=CATALOG.makes[brand.make].filter(([name])=>key(name)===key(model));
+  if (!brand || typeof model!=="string") return;
+  const rows=catalogRow(brand,model,year);
   if (rows.length!==1) return;
   const [entry]=VehicleResearch.expandCatalog(brand.make,rows,CATALOG).models;
-  if (year && !entry.years.includes(year)) return;
+  // A year the model was not sold in still links to the model, just without that year.
+  const known=year && entry.years.includes(year)?year:null;
   const params=new URLSearchParams({make:brand.make,model:entry.model});
-  if (year) params.set("year",year);
-  return {href:"./model.html?"+params,logo:brand.logoUrl};
+  if (known) params.set("year",known);
+  return {href:"./model.html?"+params,logo:brand.logoUrl,make:brand.name,model:entry.model,year:known};
 }
 
 export function historyText(reply) {

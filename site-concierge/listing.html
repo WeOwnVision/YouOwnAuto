@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Listing — YourOwnAuto</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./listing-page.css" />
+  <script type="module" src="./buyer/page.js"></script>
+  <script type="module" src="./script.js"></script>
+  <script type="module" src="./site.js"></script>
+  <script type="module" src="./listing-page.js"></script>
+</head>
+<body class="lp">
+  <a class="lp-skip" href="#lp-main">Skip to content</a>
+
+  <!-- 1. Header: site links, then this page's sections -->
+  <header class="lp-header">
+    <div class="lp-wrap lp-header-row">
+      <a class="lp-logo" href="./index.html">YourOwn<span>Auto</span></a>
+      <nav class="lp-site-nav" aria-label="Site sections">
+        <a href="./index.html#research">Research</a>
+        <a href="./index.html#all-models">All models</a>
+        <a href="./listings.html" aria-current="page">Listings</a>
+      </nav>
+    </div>
+  </header>
+  <nav class="lp-subnav" aria-label="On this page">
+    <div class="lp-wrap">
+      <ol id="lp-subnav">
+        <li><a href="#overview" data-section="overview">Overview</a></li>
+        <li><a href="#details" data-section="details">Details</a></li>
+        <li><a href="#damage" data-section="damage">Damage</a></li>
+        <li><a href="#claim" data-section="claim">Claim check</a></li>
+        <li><a href="#safety" data-section="safety">Safety</a></li>
+        <li><a href="#recalls" data-section="recalls">Recalls</a></li>
+        <li><a href="#specs" data-section="specs">Specs</a></li>
+        <li><a href="#compare" data-section="compare">Compare</a></li>
+      </ol>
+    </div>
+  </nav>
+
+  <main id="lp-main">
+    <div class="lp-wrap">
+      <p id="lp-status" class="lp-status" role="status" hidden></p>
+    </div>
+
+    <!-- 2. Showcase: photos and the summary card -->
+    <section id="overview" class="lp-section lp-showcase" aria-labelledby="sum-title">
+      <div class="lp-wrap lp-showcase-grid">
+        <div class="lp-gallery">
+          <figure class="lp-photo">
+            <div id="photo-frame" class="lp-photo-frame"></div>
+          </figure>
+          <div id="photo-thumbs" class="lp-thumbs" aria-label="More photos"></div>
+          <p id="photo-credit" class="lp-credit"></p>
+        </div>
+        <div class="lp-card lp-summary">
+          <p id="sum-eyebrow" class="lp-eyebrow">Sample listing</p>
+          <h1 id="sum-title">Loading listing…</h1>
+          <p id="sum-place" class="lp-place"></p>
+          <p id="sum-price" class="lp-price"></p>
+          <ul id="sum-chips" class="lp-chips" aria-label="Key facts"></ul>
+          <dl id="sum-rows" class="lp-kv"></dl>
+          <div id="sum-actions" class="lp-actions">
+            <a class="lp-btn lp-btn-primary" href="#compare">Compare with similar cars</a>
+            <a class="lp-btn lp-btn-secondary" href="#damage">See damage record</a>
+          </div>
+          <p id="sum-disclaimer" class="lp-disclaimer"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Listing details -->
+    <section id="details" class="lp-section" aria-labelledby="details-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="details-title">Listing details</h2>
+        </header>
+        <div class="lp-card">
+          <dl id="details-grid" class="lp-grid3"></dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Damage record -->
+    <section id="damage" class="lp-section" aria-labelledby="damage-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="damage-title">Damage</h2>
+        </header>
+        <div class="lp-card lp-damage">
+          <div id="damage-diagram" class="lp-diagram"></div>
+          <div class="lp-damage-text">
+            <p id="damage-verdict" class="lp-verdict"></p>
+            <ul id="damage-counts" class="lp-counters" aria-label="Panels by status"></ul>
+            <div id="damage-parts"></div>
+            <p id="damage-note" class="lp-note"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Drivetrain claim against EPA -->
+    <section id="claim" class="lp-section" aria-labelledby="claim-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="claim-title">Claim check</h2>
+        </header>
+        <div id="claim-cards" class="lp-row3"></div>
+        <p id="claim-note" class="lp-note"></p>
+      </div>
+    </section>
+
+    <!-- 6. NHTSA crash tests -->
+    <section id="safety" class="lp-section" aria-labelledby="safety-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="safety-title">Safety</h2>
+        </header>
+        <div id="safety-body"></div>
+      </div>
+    </section>
+
+    <!-- 7. NHTSA recalls and complaints -->
+    <section id="recalls" class="lp-section" aria-labelledby="recalls-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="recalls-title">Recalls &amp; complaints</h2>
+        </header>
+        <div id="recalls-cards" class="lp-row3"></div>
+        <p id="recalls-note" class="lp-note"></p>
+        <form id="vin-form" class="lp-card lp-vin" novalidate>
+          <div>
+            <label for="vin-input" class="lp-vin-label">Check open recalls for one VIN on NHTSA</label>
+            <p class="lp-note">This sample VIN is made up, so NHTSA will find nothing for it. Use it with a real car's VIN.</p>
+          </div>
+          <div class="lp-vin-row">
+            <input id="vin-input" maxlength="17" autocomplete="off" spellcheck="false" placeholder="17-character VIN" />
+            <button type="submit" class="lp-btn lp-btn-secondary">Check recalls</button>
+          </div>
+          <p id="vin-feedback" class="lp-vin-feedback" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- 8. EPA and Transport Canada specifications -->
+    <section id="specs" class="lp-section" aria-labelledby="specs-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="specs-title">Specs</h2>
+        </header>
+        <div id="specs-body"></div>
+      </div>
+    </section>
+
+    <!-- 9. Other sample listings -->
+    <section id="compare" class="lp-section" aria-labelledby="compare-title">
+      <div class="lp-wrap">
+        <header class="lp-head">
+          <h2 id="compare-title">Compare</h2>
+        </header>
+        <div class="lp-tabs" role="tablist" aria-label="Compare with">
+          <button type="button" role="tab" id="tab-model" aria-controls="compare-panel" aria-selected="true" data-group="model">Same model</button>
+          <button type="button" role="tab" id="tab-price" aria-controls="compare-panel" aria-selected="false" data-group="price" tabindex="-1">Same price range</button>
+        </div>
+        <div id="compare-panel" class="lp-card lp-card-flush" role="tabpanel" aria-labelledby="tab-model"></div>
+        <p id="compare-note" class="lp-note"></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- 10. Footer -->
+  <footer class="lp-footer">
+    <div class="lp-wrap lp-footer-grid">
+      <div>
+        <p class="lp-footer-title">Data sources</p>
+        <p>
+          Recalls, complaints and crash tests:
+          <a href="https://www.nhtsa.gov/nhtsa-datasets-and-apis" target="_blank" rel="noopener">NHTSA</a>.
+          Engines and fuel economy: <a href="https://www.epa.gov/compliance-and-fuel-economy-data/data-cars-used-testing-fuel-economy" target="_blank" rel="noopener">EPA Test Car List</a>
+          and <a href="https://www.fueleconomy.gov/feg/ws/" target="_blank" rel="noopener">EPA FuelEconomy.gov</a>.
+          Dimensions and weight: NHTSA Canadian Vehicle Specifications. U.S. model years.
+        </p>
+      </div>
+      <div>
+        <p class="lp-footer-title">Photos</p>
+        <p id="footer-photos">Photos of the model come from Wikipedia and Wikimedia Commons, each with its own credit. They are not photos of this car.</p>
+      </div>
+      <div>
+        <p class="lp-footer-title">About this listing</p>
+        <p>
+          Listings are synthetic hackathon data from a fictional dealer, not real cars for sale.
+          Brand names and logos are trademarks of their owners and only identify vehicles.
+          YourOwnAuto is not affiliated with or endorsed by any manufacturer.
+        </p>
+        <p>
+          Open source, MIT / Apache-2.0, for the Cognizant Open Agentic Web Challenge ·
+          <a href="./agent-manifest.json">agent-manifest.json</a> ·
+          <a href="./links.json">links.json</a>
+        </p>
+      </div>
+    </div>
+  </footer>
+  <div id="buyer-dock"></div>
+</body>
+</html>

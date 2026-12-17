@@ -9,11 +9,11 @@ const up=icon('<path d="M12 20V4m-7 7 7-7 7 7"/>');
 
 export const guideView=`
   <link rel="stylesheet" href="./buyer/guide.css">
-  <section id="guide" aria-label="CarProof car guide">
+  <section id="guide" aria-label="YourOwnAuto car guide">
     <div id="chatBody" hidden>
       <header class="guide-header">
         <span class="guide-logo">${car}</span>
-        <div class="guide-title"><h2>CarProof Guide</h2><select id="chatModel" aria-label="Chat model" title="Choose a chat model"></select></div>
+        <div class="guide-title"><h2>YourOwnAuto Guide</h2><select id="chatModel" aria-label="Chat model" title="Choose a chat model"></select></div>
         <button type="button" id="tools" title="Open seller and vehicle checks">Seller tools</button>
         <button type="button" id="resetChat" class="icon-button" title="New chat" aria-label="New chat" hidden>${icon('<path d="M12 5H4v15h15v-8M16 5l3 3M9 12l9-9 3 3-9 9-4 1z"/>')}</button>
         <button type="button" id="hideChat" class="icon-button" aria-label="Minimize chat">${icon('<path d="m6 10 6 6 6-6"/>')}</button>
@@ -52,7 +52,7 @@ export const guideView=`
         <div class="attach-footer"><small>JPG, PNG or WebP · 10 MB each</small><button type="button" id="demoPair">Try sample photos</button></div>
       </section>
       <label id="guideAuth" hidden>OpenRouter key
-        <input id="guideKey" type="password" autocomplete="off" placeholder="Used only for this tab">
+        <input id="guideKey" type="password" autocomplete="off" placeholder="Remembered in this tab only">
       </label>
       <div id="guideError" role="alert" hidden></div>
       <div id="staged" hidden></div>
@@ -60,7 +60,7 @@ export const guideView=`
     </div>
     <form id="composer">
       <button type="button" id="attach" class="icon-button" title="Attach a VIN or AWD badge" aria-label="Attach a VIN or AWD badge" aria-controls="attachBox" aria-expanded="false">${clip}</button>
-      <textarea id="chatInput" rows="1" maxlength="1600" aria-label="Message CarProof" aria-controls="chatBody" placeholder="Ask CarProof to find a car…"></textarea>
+      <textarea id="chatInput" rows="1" maxlength="1600" aria-label="Message YourOwnAuto" aria-controls="chatBody" placeholder="Ask YourOwnAuto to find a car…"></textarea>
       <button type="submit" id="sendChat" aria-label="Send message">${up}</button>
     </form>
   </section>`;

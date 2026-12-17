@@ -4,7 +4,7 @@ import { setReceiptRecorder } from "./site-actions.js";
 
 export class AssistantMount {
   static GREETING =
-    "I can research any car, SUV or truck by brand, model and year: recalls, owner complaints, crash-test ratings and fuel economy. I can compare model years, and, with your OK, ask the CarProof NHTSA Audit Node to decode a VIN and check what a seller claims.";
+    "I can research any car, SUV or truck by brand, model and year: recalls, owner complaints, crash-test ratings and fuel economy. I can compare model years, and, with your OK, ask the YourOwnAuto NHTSA Audit Node to decode a VIN and check what a seller claims.";
 
   static DIALOGS = {};
 
@@ -59,7 +59,7 @@ export class AssistantMount {
         (!booted.engine.byokKey || booted.engine.byokKey === "demo");
       status.textContent = needsKey
         ? "Assistant ready — add your LLM provider key in AI model settings below to chat."
-        : "Assistant connected to CarProof Research and linked to the CarProof NHTSA Audit Node.";
+        : "Assistant connected to YourOwnAuto and linked to the YourOwnAuto NHTSA Audit Node.";
       if (!needsKey) {
         AssistantMount.greet();
       }

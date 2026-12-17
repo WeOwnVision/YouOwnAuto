@@ -1,5 +1,5 @@
 {
-  "brand": "CarProof NHTSA Audit Node",
+  "brand": "YourOwnAuto NHTSA Audit Node",
   "networks": [
     {
       "name": "carproof_audit_node",

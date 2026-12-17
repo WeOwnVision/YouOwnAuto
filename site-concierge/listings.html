@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sample listings — YourOwnAuto</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./listings.css" />
+  <script type="module" src="./listings.js"></script>
+</head>
+<body class="listings-page">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brandmark" href="./index.html">YourOwn<span>Auto</span></a>
+      <nav class="site-nav" aria-label="Site sections">
+        <a href="./index.html#research">Research</a>
+        <a href="./index.html#all-models">All models</a>
+        <a href="./listings.html" aria-current="page">Listings</a>
+      </nav>
+    </div>
+  </header>
+  <div class="shell">
+    <div class="shell-main">
+      <main class="container">
+        <section class="panel-card" aria-labelledby="listings-heading">
+          <div class="section-head">
+            <h2 id="listings-heading">Sample listings</h2>
+            <p id="listings-count" class="muted" role="status"></p>
+          </div>
+          <p class="listings-note">
+            YourOwnAuto is a hackathon project. These listings are synthetic: they come from a fictional sample dealer, Lakefront Motors, and are not real cars for sale.
+            Every VIN, price, mileage and city is made-up test data. Open a model to read the real public NHTSA and EPA record for that model year.
+          </p>
+          <form id="listings-filters" class="models-filters" role="search">
+            <label>Search
+              <input id="listings-search" type="search" placeholder="e.g. CX-5, Tacoma, Cleveland" autocomplete="off" />
+            </label>
+            <label>Brand
+              <select id="listings-make"></select>
+            </label>
+            <label>Type
+              <select id="listings-type"></select>
+            </label>
+            <label>Model year
+              <select id="listings-year"></select>
+            </label>
+            <label>Drivetrain
+              <select id="listings-drive"></select>
+            </label>
+            <label>Fuel
+              <select id="listings-fuel"></select>
+            </label>
+            <label>Damage record
+              <select id="listings-damage">
+                <option value="">Any</option>
+                <option value="clean">No damage</option>
+                <option value="mild">No or minor damage</option>
+                <option value="damaged">Moderate or major damage</option>
+              </select>
+            </label>
+            <label>Max price (USD)
+              <input id="listings-price" type="number" min="0" step="500" inputmode="numeric" placeholder="No limit" />
+            </label>
+            <label>Sort
+              <select id="listings-sort">
+                <option value="year-desc">Newest model year</option>
+                <option value="price-asc">Price: low to high</option>
+                <option value="price-desc">Price: high to low</option>
+                <option value="miles-asc">Lowest mileage</option>
+                <option value="mpg-desc">Best fuel economy</option>
+              </select>
+            </label>
+            <button id="listings-reset" type="button" class="btn-link">Reset</button>
+          </form>
+          <ul class="damage-legend" aria-label="Body diagram legend">
+            <li><i class="swatch swatch-original"></i>Original panel</li>
+            <li><i class="swatch swatch-painted"></i>Repainted</li>
+            <li><i class="swatch swatch-replaced"></i>Replaced</li>
+          </ul>
+          <div id="listings-grid" class="listings-grid"></div>
+          <p id="listings-empty" class="muted" hidden>No sample listings match these filters.</p>
+          <div class="models-more-row">
+            <button id="listings-more" type="button" class="btn-secondary" hidden>Show more</button>
+          </div>
+        </section>
+      </main>
+      <footer class="site-footer container">
+        <p>
+          YourOwnAuto is a hackathon project. Sample listings are generated so the agent can find cars and check VINs and drivetrain claims.
+          They do not describe actual vehicles, prices or sellers.
+        </p>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>

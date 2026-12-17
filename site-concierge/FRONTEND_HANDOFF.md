@@ -1,8 +1,8 @@
 # Frontend Handoff Contract (`site-concierge/`)
 
-CarProof Research is a model-year research site: Brand → Model → Year → report
+YourOwnAuto is a model-year research site: Brand → Model → Year → report
 (NHTSA recalls, owner complaints, 5-star crash ratings, EPA MPG and fuel cost).
-There are no listings and no prices. A VIN box is optional.
+Listings and prices are synthetic sample data from a fictional dealer, not real cars for sale (see `listings.html`). A VIN box is optional.
 
 - `site-concierge/`: the site you design. Redesign `index.html` and `styles.css` freely within the contract below.
 - `site-audit-node/`: the partner site that decodes VINs and checks seller claims. Do not change it for UI work.
@@ -141,7 +141,7 @@ shown as the "Horsepower" column (hp · kW). For a model year EPA's fuel-economy
 Hybrids: the rating is the gasoline engine alone. Refresh with `npm run build:tcl` (or `npm run build:tcl -- 2027`) when EPA posts a new file.
 
 ## 11. Agent tools (9)
-`get_site_state`, `list_models`, `search_models`, `research_model` (report + `specs` with horsepower), `get_model_photos`, `open_model_page`, `compare_models`, `manage_compare`, `inspect_peer_agent` (declared in `site-actions.js`, listed in `agent-manifest.json` → `actions.agentTools`, explained to the model in `carproof_concierge.hocon`; run `npm run build:networks` after editing the .hocon).
+`get_site_state`, `list_models`, `search_models`, `research_model` (report + `specs` with horsepower), `get_model_photos`, `open_model_page`, `compare_models`, `search_listings`, `get_listing` (synthetic sample listings), `manage_compare`, `inspect_peer_agent` (declared in `site-actions.js`, listed in `agent-manifest.json` → `actions.agentTools`, explained to the model in `carproof_concierge.hocon`; run `npm run build:networks` after editing the .hocon).
 
 - `website_get_model_photos {make, model, year?, limit?}` → `App.page.modelPhotosCompact`: up to 12 freely licensed photos (`image`, `largeImage`, `credit`, `commonsPage`, `caption`, `yearInFileName`), the Wikipedia article and the model page URL. Uses `gallery.js`, the same code as the model page gallery.
 - `website_open_model_page {make, model, year?}` → `App.page.openModelPage`: on that model's page it switches the year in place; elsewhere it shows `#model-page-cta` ("Open the … model page →") above the report and returns the URL. It never navigates by itself, because a page change would end the chat.

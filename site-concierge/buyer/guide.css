@@ -140,3 +140,10 @@
   .guide-title { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; }
   #guide #tools { margin-right: auto; }
 }
+.sample-listings { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line); font-size: 13px; }
+.sample-listings p { margin: 0 0 4px; font-size: 13px; }
+.sample-listings ul { list-style: none; margin: 0 0 6px; padding: 0; }
+.sample-listings li { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0; }
+.sample-listings li span { color: var(--ink-2, #666); }
+.sample-listings > a { font-size: 12.5px; }
+.sample-search { display: inline-block; margin-top: 8px; font-size: 12.5px; }

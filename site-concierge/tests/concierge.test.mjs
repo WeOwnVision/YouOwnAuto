@@ -118,7 +118,7 @@ test("concierge agentTools fit CALL_BUDGET and omit local audit_vin_live so part
   assert.equal(byName.has("audit_vin_live"), false);
   assert.deepEqual(
     loaded.manifest.actions.agentTools,
-    ["get_site_state", "list_models", "search_models", "research_model", "get_model_photos", "open_model_page", "compare_models", "manage_compare", "inspect_peer_agent"]
+    ["get_site_state", "list_models", "search_models", "research_model", "get_model_photos", "open_model_page", "compare_models", "search_listings", "get_listing", "manage_compare", "inspect_peer_agent"]
   );
   for (const name of loaded.manifest.actions.agentTools) {
     assert.ok(byName.has(name), `Missing action ${name}`);
@@ -384,6 +384,32 @@ test("reports carry a Vehicle specifications section (EPA powertrain, Canadian d
   assert.equal(audit.specs.dimensions.length, 2);
 });
 
+test("model page reads production, plants and body styles from a Wikipedia infobox", async () => {
+  const { parseInfobox } = await import("../gallery.js");
+  const wikitext = [
+    "{{Short description|Compact crossover SUV}}",
+    "{{Infobox automobile",
+    "| name = Toyota RAV4",
+    "| production  = December 2025 – present<ref name=\"press\">{{cite press release |title=New RAV4 |url=https://example.org}}</ref>",
+    "| model_years = 2026–present",
+    "| assembly = {{unbulleted list",
+    "  | Japan: [[Toyota, Aichi|Toyota City, Aichi]] ([[Takaoka plant]]); [[Ōbu, Aichi]]",
+    "  | Canada: [[Woodstock, Ontario]] (TMMC)<!-- hidden note -->",
+    "  }}",
+    "| body_style = 4-door [[Sedan (car)|saloon/sedan]]<br />5-door Avant (estate)",
+    "| class = {{nowrap|[[Compact crossover SUV]]}}",
+    "}}",
+    "The '''Toyota RAV4''' is a compact crossover SUV.",
+  ].join("\n");
+  const box = parseInfobox(wikitext);
+  assert.deepEqual(box.production, ["December 2025 – present"]);
+  assert.deepEqual(box.model_years, ["2026–present"]);
+  assert.deepEqual(box.assembly, ["Japan: Toyota City, Aichi (Takaoka plant); Ōbu, Aichi", "Canada: Woodstock, Ontario (TMMC)"]);
+  assert.deepEqual(box.body_style, ["4-door saloon/sedan", "5-door Avant (estate)"]);
+  assert.deepEqual(box.class, ["Compact crossover SUV"]);
+  assert.deepEqual(parseInfobox("No infobox in this text."), {});
+});
+
 test("model page ranks gallery photos by model year", async () => {
   const { yearInName, rankGalleryFiles } = await import("../model-page.js");
   assert.equal(yearInName("1996 Toyota RAV4 in Purple Storm Metallic, front right, 07-06-2026.jpg"), 1996);
@@ -401,7 +427,7 @@ test("model page ranks gallery photos by model year", async () => {
     ["2019 Toyota RAV4 XLE.jpg", "2013 Toyota RAV4 rear.jpg", "1996 Toyota RAV4 front.jpg", "Toyota RAV4 EV.jpg"]
   );
   const html = await readFile(new URL("../model.html", import.meta.url), "utf8");
-  for (const id of ["model-hero", "gallery-main-frame", "gallery-thumbs", "model-year", "brief", "check", "issues", "compare", "profile", "evidence"]) {
+  for (const id of ["model-hero", "gallery-main-frame", "gallery-thumbs", "model-year", "years", "brief", "check", "issues", "compare", "safety", "specs", "profile", "evidence"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
 });
@@ -539,7 +565,7 @@ test("VinScanner extracts valid ISO 3779 VIN from listing text", () => {
 
 test("consent card focuses its title while waiting, then restores focus to chat", async () => {
   const older = consentCard("Contact Older Partner on your behalf?");
-  const newest = consentCard("Contact CarProof NHTSA Audit Node on your behalf?");
+  const newest = consentCard("Contact YourOwnAuto NHTSA Audit Node on your behalf?");
   document.provide("#ns-msgs .ns-consent", [older.card, newest.card]);
   const chatInput = new StubElement("textarea");
   document.provide("#ns-input", [chatInput]);
@@ -547,7 +573,7 @@ test("consent card focuses its title while waiting, then restores focus to chat"
 
   const answer = AssistantMount.consent({
     kind: "network",
-    peerLabel: "CarProof NHTSA Audit Node",
+    peerLabel: "YourOwnAuto NHTSA Audit Node",
     peerOrigin: "localhost:8081",
     requestText: "Audit VIN 2HKRW1H50JH000001",
   });
@@ -559,7 +585,7 @@ test("consent card focuses its title while waiting, then restores focus to chat"
 });
 
 test("consent card leaves focus in page form if visitor is typing outside chat", async () => {
-  const newest = consentCard("Contact CarProof NHTSA Audit Node on your behalf?");
+  const newest = consentCard("Contact YourOwnAuto NHTSA Audit Node on your behalf?");
   document.provide("#ns-msgs .ns-consent", [newest.card]);
   const chatInput = new StubElement("textarea");
   document.provide("#ns-input", [chatInput]);
@@ -570,7 +596,7 @@ test("consent card leaves focus in page form if visitor is typing outside chat",
     AssistantMount.defaultConsent = pendingCard;
     const answer = AssistantMount.consent({
       kind: "network",
-      peerLabel: "CarProof NHTSA Audit Node",
+      peerLabel: "YourOwnAuto NHTSA Audit Node",
       peerOrigin: "localhost:8081",
       requestText: "Audit VIN 2HKRW1H50JH000001",
     });
@@ -700,4 +726,27 @@ test("agent tools: model photos with credits, and the model page link", async ()
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("the listing tools run through the action registry with schema-checked arguments", async () => {
+  const { validateData } = await import("../runtime/actions.js");
+  const reg = new ActionRegistry();
+  await registerActions({ register: reg.register.bind(reg, scope()) });
+  const entry = (name) => [...reg.entries.values()].find((e) => e.name === name);
+  const run = async (name, args) => {
+    validateData(entry(name).inputSchema, args);
+    const [receipt] = await reg.execute([{ entry: entry(name), args }], async () => true, "listing-test");
+    assert.equal(receipt.status, "succeeded", receipt.error);
+    return receipt.result;
+  };
+  assert.equal(entry("search_listings").effect, "read");
+  assert.equal(entry("get_listing").effect, "read");
+  const found = await run("search_listings", { bodyStyle: "SUV", fuel: "Hybrid", maxPrice: 30000, maxDamage: "minor", state: "CA", limit: 3 });
+  assert.equal(found.synthetic, true);
+  assert.ok(found.results.length > 0 && found.results.every((r) => r.city.endsWith(", CA")));
+  const one = await run("get_listing", { id: found.results[0].id });
+  assert.equal(one.listing.id, found.results[0].id);
+  assert.ok(JSON.stringify(one).length < ACTION_RESULT_CAP);
+  assert.throws(() => validateData(entry("search_listings").inputSchema, { bodyStyle: "TRUCK" }));
+  assert.throws(() => validateData(entry("search_listings").inputSchema, { limit: 50 }));
 });

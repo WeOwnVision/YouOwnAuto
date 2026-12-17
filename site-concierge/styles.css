@@ -1,5 +1,5 @@
 /*
- * CarProof Research — design system.
+ * YourOwnAuto — design system.
  * Two tones: a warm light canvas where people research cars, and an obsidian block
  * (top bar + AI Agent Command panel) where the agent works. Hairlines instead of shadows.
  * The copper accent is reserved for primary actions and the active-agent dot.
@@ -100,7 +100,7 @@ main > .panel-card, #view-research > .panel-card { margin-bottom: 20px; }
 .feedback-line { margin: 10px 0 0; font-size: 13px; color: var(--ink-2); min-height: 1em; }
 .eyebrow { margin: 0 0 8px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); font-weight: 600; }
 
-input[type="text"], input[type="search"], select {
+input[type="text"], input[type="search"], input[type="number"], select {
   font: inherit;
   font-size: 14px;
   color: var(--ink);

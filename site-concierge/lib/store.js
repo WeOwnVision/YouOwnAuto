@@ -1,5 +1,5 @@
 /**
- * Offline-first localStorage persistence for CarProof Research.
+ * Offline-first localStorage persistence for YourOwnAuto.
  * Safely no-ops under Node tests where globalThis.localStorage is undefined.
  */
 

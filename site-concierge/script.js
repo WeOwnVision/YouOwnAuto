@@ -501,7 +501,7 @@ export class CarProofResearchPage {
     }
     const cached = this.auditCache.get(vin);
     if (!cached) {
-      return { ok: false, reason: `No cached local audit found for ${vin}. Ask CarProof NHTSA Audit Node to verify it live.` };
+      return { ok: false, reason: `No cached local audit found for ${vin}. Ask YourOwnAuto NHTSA Audit Node to verify it live.` };
     }
     return { ...cached, fromOfflineCache: true };
   }
@@ -600,7 +600,7 @@ export class CarProofResearchPage {
       : null;
     const auditLink = this.el("audit-node-link");
     return {
-      site: "Vehicle model research. No cars for sale, no listings, no prices.",
+      site: "Vehicle model research. Listings on this site are synthetic sample data, not real cars for sale.",
       scope: SITE_META.scope,
       view: this.view === "models" ? "All models page" : "Research page",
       brandsOnPage: this.brands.map((b) => b.name),
@@ -612,7 +612,7 @@ export class CarProofResearchPage {
       savedReports: Array.from(this.reportCache.values()).map((r) => this.vehicleLabel(r.vehicle)),
       partnerNodes: [
         {
-          name: "CarProof NHTSA Audit Node",
+          name: "YourOwnAuto NHTSA Audit Node",
           pageUrl: auditLink?.getAttribute?.("href") || ORIGINS.auditNodePageUrl,
           networkUrl: ORIGINS.auditNodeNetworkUrl,
           purpose: "Decodes a VIN and checks a seller's claims about it.",

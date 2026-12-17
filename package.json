@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "CarProof Research — two-origin Open Agentic Web vehicle model-year research site (NHTSA recalls, complaints, crash ratings, EPA MPG) with a cross-origin VIN audit node and ProvenanceGuard.",
+  "description": "YourOwnAuto — two-origin Open Agentic Web vehicle model-year research site (NHTSA recalls, complaints, crash ratings, EPA MPG) with a cross-origin VIN audit node and ProvenanceGuard.",
   "scripts": {
     "sync": "node tools/sync_shared.mjs",
     "start:buyer": "node tools/serve_buyer.mjs",
@@ -17,6 +17,7 @@
     "build:catalog": "node tools/build_catalog.mjs",
     "build:photos": "node tools/build_photos.mjs",
     "build:hero-cars": "python tools/build_hero_cars.py",
-    "build:tcl": "node tools/build_tcl.mjs"
+    "build:tcl": "node tools/build_tcl.mjs",
+    "build:engines": "node tools/build_engines.mjs"
   }
 }

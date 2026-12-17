@@ -1,5 +1,5 @@
 /**
- * Optional seller listings. Empty on purpose: CarProof Research shows no cars for sale.
+ * Optional seller listings for the research page. Empty on purpose. The synthetic sample listings live in buyer/demo.js and are shown on listings.html.
  *
  * Kept so the listing functions of App.page (searchListings, manageShortlist,
  * getCachedAudit, catalogIds, auditVinLive with listingId) keep working if a part of

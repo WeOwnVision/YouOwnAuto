@@ -1,6 +1,6 @@
 export class AssistantMount {
   static GREETING =
-    "I am the CarProof NHTSA Audit Node. Give me one or up to five 17-character VINs (with optional seller claims) and I will verify factory specs, hardware recalls, and owner complaints live against NHTSA.";
+    "I am the YourOwnAuto NHTSA Audit Node. Give me one or up to five 17-character VINs (with optional seller claims) and I will verify factory specs, hardware recalls, and owner complaints live against NHTSA.";
 
   static DIALOGS = {};
 
