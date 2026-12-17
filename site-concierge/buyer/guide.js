@@ -1,13 +1,35 @@
-import { catalogLink, historyText, splitVin } from "./advisor.js";
+import { catalogLink, guidePlan, historyText, splitVin } from "./advisor.js";
+import { listingLabel, listingLine, listingReference } from "./listing-reference.js";
+import { setupGuideProvider } from "./guide-provider.js";
+import { checkKeyHost, isKeyModel, normalizeKey, validateOpenRouterModel } from "./providers.js";
+import { checkResponse } from "./model-response.js";
 import { guideTurn, approvedAudit,auditPeerAvailable,auditNotConfigured } from "./networks.js";
 import { services } from "./adapters.js";
-import { defaultModel,models } from "./policy.js";
+import { defaultModel,freeModel,models } from "./policy.js";
 import { normalizePhoto,samplePhoto } from "./photos.js";
 import { carById, generatedVin, sampleVin } from "./demo.js";
 import { vinOf } from "../lib/vin-evidence.js";
 import { checkBuyerPhoto } from "./vision.js";
 import { chatEvidence } from "./presentation.js";
 import { ORIGINS } from "../lib/origins.config.js";
+import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
+import { loadTabByokSetup } from "../runtime/byok.js";
+
+// site.js delegates to runtime.boot only on pages with the agent panel.
+let signIn;
+export function finishGuideSignIn() {
+  if (document.querySelector("#agent-app")) return null;
+  return signIn ??= OpenRouterConnect.finish().catch(()=>({status:"failed"}));
+}
+
+function savedRouterKey() {
+  try {
+    // The runtime resolves the tab setup and selected profile as a unit.
+    const {router,key}=loadTabByokSetup();
+    if (router===OpenRouterConnect.ROUTER) return key.trim();
+  } catch { /* Storage can be blocked. Manual entry still works. */ }
+  return "";
+}
 
 function el(tag,text="",style="") {
   const n=document.createElement(tag);
@@ -16,20 +38,80 @@ function el(tag,text="",style="") {
   return n;
 }
 
-export function setupGuide($,config,openTools) {
+export function setupGuide($,config,openTools,signInResult) {
   const guide=$("guide"), body=$("chatBody"), input=$("chatInput"), thread=$("thread");
   const scroller=$("transcript"), menu=$("attachBox");
   const storageKey="carproof.guide.v1";
+  const usedKeys=new Set();
   const picker=$("chatModel");
   const preference=storageKey+".model";
+  const photoSignIn=storageKey+".photoSignIn";
+  const provider=setupGuideProvider($,storageKey+".provider",error,updatePrivacy,usedKeys);
+  const routerKey=$("guideKey"),routerModel=$("guideRouterModel");
+  const connect=$("guideConnect"),disconnect=$("guideDisconnect"),override=$("guideOverride");
+  const otherRouter=()=>picker.value==="openrouter-other";
+  const directChat=()=>!config?.chat || otherRouter();
+  const canConnect=()=>directChat() && OpenRouterConnect.isAvailable();
+  let connectedKey=savedRouterKey();
+  let showOverride=false;
+  const openRouterKey=()=>routerKey.value.trim() || (directChat()?connectedKey:"");
+  const photoKeyError=()=>canConnect()
+    ?"Qwen photo analysis may require credits. Connect with OpenRouter, paste a key or remove the photos."
+    :picker.value==="custom"
+    ?"Photo analysis uses Qwen via OpenRouter. Enter a separate OpenRouter key or remove the photos."
+    :"Photo analysis uses Qwen. Enter an OpenRouter key or remove the photos.";
   picker.add(new Option(models[defaultModel],defaultModel));
   for (const [id,label] of Object.entries(models)) {
     if (id!==defaultModel) picker.add(new Option(label,id));
   }
+  picker.add(new Option("Other OpenRouter model…","openrouter-other"));
+  picker.add(new Option("Your own API","custom"));
+  if (connectedKey && !config?.chat) picker.value=freeModel;
   try {
     const saved=sessionStorage.getItem(preference);
-    if (Object.hasOwn(models,saved)) picker.value=saved;
+    const forPhotos=sessionStorage.getItem(photoSignIn)==="custom";
+    if (signInResult) sessionStorage.removeItem(photoSignIn);
+    if (saved==="openrouter-other" || (saved==="custom" && forPhotos)) picker.value=saved;
+    else if (!config?.chat && connectedKey && signInResult?.status==="connected") sessionStorage.setItem(preference,freeModel);
+    else if (saved==="custom" || Object.hasOwn(models,saved)) picker.value=saved;
+    const id=sessionStorage.getItem(storageKey+".routerModel");
+    if (id) routerModel.value=validateOpenRouterModel(id);
   } catch {}
+  connect.onclick=async()=>{
+    if (!canConnect() || connect.disabled) return;
+    connect.disabled=true;
+    try {
+      if (picker.value==="custom" && needsPhotoKey()) sessionStorage.setItem(photoSignIn,"custom");
+      else sessionStorage.removeItem(photoSignIn);
+      await OpenRouterConnect.connect(OpenRouterConnect.keyLabel("YourOwnAuto Guide"),error);
+    } catch {
+      error("Could not start OpenRouter sign-in. Try again or paste your key.");
+    } finally {connect.disabled=busy;}
+  };
+  disconnect.onclick=()=>{
+    connectedKey="";
+    error();
+    stage();
+    routerKey.focus();
+  };
+  override.onclick=()=>{
+    showOverride=true;
+    updatePrivacy();
+    routerKey.focus();
+  };
+  routerModel.oninput=()=>{
+    error();
+    try {
+      const token=normalizeKey(openRouterKey());
+      if (isKeyModel(routerModel.value,token,...usedKeys)) routerModel.value="";
+      const id=validateOpenRouterModel(routerModel.value,token);
+      sessionStorage.setItem(storageKey+".routerModel",id);
+    } catch {
+      try {sessionStorage.removeItem(storageKey+".routerModel");} catch {}
+    }
+    updatePrivacy();
+  };
+  routerKey.oninput=routerModel.oninput;
   picker.onchange=()=>{
     try {sessionStorage.setItem(preference,picker.value);} catch {}
     error();
@@ -40,6 +122,7 @@ export function setupGuide($,config,openTools) {
 
   function scroll() { scroller.scrollTop=scroller.scrollHeight; }
   function error(message="") {
+    try {checkResponse(message,usedKeys);} catch {message="The service returned an unsafe response.";}
     $("guideError").textContent=message;
     $("guideError").hidden=!message;
   }
@@ -71,7 +154,9 @@ export function setupGuide($,config,openTools) {
     input.style.height=Math.min(input.scrollHeight,92)+"px";
   }
   function updateButtons() {
-    for (const id of ["tools","resetChat","sendChat","attach","chatModel"]) $(id).disabled=busy;
+    for (const id of ["tools","resetChat","sendChat","attach","chatModel","guideConnect","guideDisconnect","guideOverride"]) $(id).disabled=busy;
+    provider.setBusy(busy);
+    routerModel.readOnly=routerKey.readOnly=busy;
     input.readOnly=busy;
     $("resetChat").hidden=!turns.length && !thread.childElementCount;
     $("welcome").hidden=!!thread.childElementCount;
@@ -81,6 +166,38 @@ export function setupGuide($,config,openTools) {
     $("working").hidden=!text;
     $("workingText").textContent=text;
     scroll();
+  }
+  const needsPhotoKey=()=>files.size>0 && !config?.vision;
+  function updatePrivacy() {
+    const custom=picker.value==="custom";
+    $("guideProvider").hidden=!custom;
+    $("guideRouterField").hidden=!otherRouter();
+    const needsRouter=needsPhotoKey() || (!custom && directChat());
+    const connected=needsRouter && directChat() && !!connectedKey;
+    connect.hidden=!needsRouter || !canConnect() || connected;
+    $("guideConnection").hidden=!connected;
+    override.hidden=showOverride;
+    $("guideAuth").hidden=!needsRouter || (connected && !showOverride);
+    const privacy=$("privacy");
+    if (custom) {
+      privacy.textContent=(files.size?"Qwen reads photos, including visible VINs, via OpenRouter. ":"")+
+        "Your provider"+provider.host()+" gets recent chat"+(files.size || typedVin?" and the check summary":"")+". VIN lookups require approval.";
+    } else {
+      let label=models[picker.value];
+      if (otherRouter()) {
+        try {label=validateOpenRouterModel(routerModel.value,normalizeKey(openRouterKey()));} catch {}
+      }
+      privacy.textContent=files.size
+        ?"Qwen reads photos, including visible VINs. "+(label || "Your model")+" gets the check summary via OpenRouter. Lookups need approval."
+        :"OpenRouter shares recent chat with "+(label || "your chosen model")+". VIN lookups require approval.";
+      if (otherRouter() && label && !label.endsWith(":free")) privacy.textContent+=" Paid model: needs OpenRouter credits.";
+    }
+    if (connected) {
+      privacy.textContent+=routerKey.value.trim()
+        ?" Your pasted key overrides the saved OpenRouter key."
+        :" This guide uses your OpenRouter key saved in this browser. Disconnect stops its use on this page.";
+      if (needsPhotoKey() || (!custom && !otherRouter() && !picker.value.endsWith(":free"))) privacy.textContent+=" OpenRouter charges may apply.";
+    }
   }
   function stage() {
     const strip=$("staged");
@@ -101,12 +218,10 @@ export function setupGuide($,config,openTools) {
     if (typedVin) chip("VIN · "+typedVin.slice(-4),null,()=>{typedVin="";});
     for (const [id,file] of files) chip(file.label,file.image,()=>files.delete(id));
     strip.hidden=!strip.childElementCount;
-    $("privacy").textContent=files.size
-      ?"Qwen reads photos, including visible VINs. "+models[picker.value]+" gets the check summary via OpenRouter. Lookups need approval."
-      :"OpenRouter shares recent chat with "+models[picker.value]+". VIN lookups require approval.";
+    updatePrivacy();
+    if (needsPhotoKey() && !openRouterKey()) error(photoKeyError());
     scroll();
   }
-  $("guideAuth").hidden=!!config?.chat;
   // The OpenRouter key survives page changes and reloads in this tab only. It lives in
   // sessionStorage, which the browser drops when the tab closes. It is never sent anywhere
   // except OpenRouter and is excluded from chat history, receipts and exports.
@@ -228,9 +343,10 @@ export function setupGuide($,config,openTools) {
     return box;
   }
 
-  function replyBubble(reply,model,trace=[],evidence="") {
+  function replyBubble(reply,label,trace=[],evidence="",display="") {
     const group=el("div","","bubble answer");
-    if (reply.message) group.append(el("small",models[model] || models[defaultModel],"answer-model"),el("p",reply.message));
+    if (reply.message) group.append(el("small",label,"answer-model"),el("p",reply.message));
+    const sampleLabel=listingLabel([display,...turns.map(t=>t.display).reverse()],reply.preferences);
     for (const car of reply.cars) {
       const card=el("article","","suggestion");
       const info=car.catalogMatch===false?null:catalogLink(car);
@@ -259,6 +375,18 @@ export function setupGuide($,config,openTools) {
         const search=el("a","Search the Listings page for "+name+" →","sample-search");
         search.href="./listings.html?"+new URLSearchParams({make:info?.make || car.make,...(info?{model:info.model}:{q:car.model})});
         card.append(search);
+      }
+      // Turkish synthetic dataset reference, built by code from data/listing-refs.js.
+      const sample=listingReference({make:car.make,model:car.model})?.series[0];
+      if (sample) {
+        card.append(el("small",listingLine(sample,sampleLabel),"guide-note"));
+        if (sample.askSeller.length) {
+          const details=el("details","","guide-note");
+          const question=el("div",sample.askSeller[0]);
+          question.lang="tr";
+          details.append(el("summary","What to ask (Turkish)"),question);
+          card.append(details);
+        }
       }
       group.append(card);
     }
@@ -295,9 +423,13 @@ export function setupGuide($,config,openTools) {
   try {
     const saved=JSON.parse(sessionStorage.getItem(storageKey)||"[]");
     for (const turn of saved.slice(-20)) {
+      if (typeof turn.clarification!=="boolean") {
+        turn.clarification=!turn.reply.cars.length && historyText(turn.reply).endsWith("?") &&
+          guidePlan({message:turn.display || "",evidence:turn.evidence})==="clarify";
+      }
       userBubble(turn.display);
       if (turn.evidence) thread.append(el("div",turn.evidence,"check-result"));
-      if (turn.reply.message || turn.trace?.length) replyBubble(turn.reply,turn.model,turn.trace,turn.evidence);
+      if (turn.reply.message || turn.trace?.length) replyBubble(turn.reply,turn.label || models[turn.model] || models[defaultModel],turn.trace,turn.evidence,turn.display);
       turns.push(turn);
     }
   } catch {turns=[];thread.replaceChildren();}
@@ -366,8 +498,9 @@ export function setupGuide($,config,openTools) {
     e.preventDefault();
     open();
     if (busy) return;
-    const key=$("guideKey").value.trim();
     const model=picker.value;
+    let routerToken=openRouterKey();
+    let custom,openRouterModel,key=routerToken;
     let parsed;
     try {parsed=splitVin(input.value);} catch(e) {return error(e.message);}
     if (typedVin && parsed.vin && typedVin!==parsed.vin) return error("The attached and typed VINs differ. Choose one to check.");
@@ -378,7 +511,30 @@ export function setupGuide($,config,openTools) {
     // The home page's car stage listens: its agent turns to the body type this message asks for.
     if (text) window.dispatchEvent(new CustomEvent("yourownauto:agent-intent",{detail:{text}}));
     const onlyVin=!!vin && !text && !photos.length;
-    if (!onlyVin && !config?.chat && !key) {$("guideKey").focus();return error("Enter your OpenRouter key to use "+models[model]+".");}
+    let label=models[model];
+    if (!onlyVin) {
+      if (needsPhotoKey() && !routerToken) {routerKey.focus();return error(photoKeyError());}
+      try {
+        if (needsPhotoKey() || (model!=="custom" && directChat())) {
+          routerToken=checkKeyHost(OpenRouterConnect.ROUTER,routerToken);
+          if (routerToken) usedKeys.add(routerToken);
+          key=routerToken;
+        }
+        if (model==="custom") ({custom,key}=provider.read());
+        if (otherRouter()) openRouterModel=validateOpenRouterModel(routerModel.value,routerToken);
+      } catch(e) {return error(e.message);}
+      label=custom?.model ?? openRouterModel ?? models[model];
+      if (model!=="custom" && directChat() && !key) {
+        if (canConnect()) {
+          connect.focus();
+          return error("Connect with OpenRouter (free) or paste your OpenRouter key to chat.");
+        }
+        routerKey.focus();return error("Enter your OpenRouter key to use "+label+".");
+      }
+    }
+    if (custom) {
+      try {sessionStorage.setItem(storageKey+".provider",JSON.stringify(custom));} catch {}
+    }
     const display=text || (vin?"Check this VIN":photos.map(p=>p.label).join(" · "));
     const bubble=userBubble(text,photos,vin);
     const trace=[];
@@ -390,29 +546,35 @@ export function setupGuide($,config,openTools) {
     input.value="";resize();$("staged").hidden=true;
     try {
       if (vin || photos.length) {
-        evidence=await inspect(vin,photos,key,record);
+        evidence=checkResponse(await inspect(vin,photos,routerToken,record),usedKeys);
         thread.append(el("div",evidence,"check-result"));
       }
       if (onlyVin) {
         const previous=turns.at(-1)?.reply;
         const reply={message:"",cars:[],memory:previous?.memory,preferences:previous?.preferences};
-        if (trace.length) replyBubble(reply,model,trace);
-        turns.push({display,evidence,reply,model,trace});
+        if (trace.length) replyBubble(reply,label,trace);
+        turns.push({display,evidence,reply,model,label,trace,clarification:false});
         remember();
         typedVin="";stage();working();
         return;
       }
-      working(models[model]+" is thinking");
+      working(label+" is thinking");
       const params=new URLSearchParams(location.search);
       const context=["year","make","model"].map(k=>params.get(k)).filter(Boolean).join(" ");
-      const history=turns.slice(-6).flatMap(t=>[
-        {role:"user",content:[t.display,t.evidence].filter(Boolean).join("\n").slice(0,1400)},
-        {role:"assistant",content:historyText(t.reply) || "The check was displayed without an interpretation."}
+      const shortlist=turns.findLast(t=>t.reply.cars.length);
+      const opening=shortlist?[shortlist]:turns.filter(t=>t.clarification===true).slice(-2);
+      const recent=turns.filter(t=>!opening.includes(t)).slice(opening.length-6);
+      const history=turns.filter(t=>opening.includes(t) || recent.includes(t)).flatMap(t=>[
+        {role:"user",content:[t.display,t.evidence].filter(Boolean).join("\n").slice(0,1400),check:!!t.evidence},
+        {role:"assistant",content:historyText(t.reply) || "The check was displayed without an interpretation.",
+          hasCars:!!t.reply.cars.length,check:!!t.evidence,clarification:t.clarification}
       ]);
       const last=turns.at(-1)?.reply;
-      const reply=await guideTurn({model,history,message:text,evidence,context,memory:last?.memory,preferences:last?.preferences},config,key,record);
-      const answer=replyBubble(reply,model,trace,evidence);
-      turns.push({display,evidence,reply,model,trace});
+      const request={model,openRouterModel,custom,history,message:text,evidence,context,memory:last?.memory,preferences:last?.preferences};
+      const clarification=guidePlan(request)==="clarify";
+      const reply=await guideTurn(request,config,key,record,usedKeys);
+      const answer=replyBubble(reply,label,trace,evidence,display);
+      turns.push({display,evidence,reply,model,label,trace,clarification});
       remember();
       files.clear();typedVin="";stage();working();
       if (answer.offsetHeight>scroller.clientHeight) answer.scrollIntoView({block:"start"});
@@ -421,8 +583,8 @@ export function setupGuide($,config,openTools) {
       if (evidence) {
         // A chat outage must not silently repeat a vision call or a VIN lookup.
         const reply={message:"",cars:[],memory:turns.at(-1)?.reply.memory,preferences:turns.at(-1)?.reply.preferences};
-        turns.push({display,evidence,model,reply,trace});
-        if (trace.length) replyBubble(reply,model,trace);
+        turns.push({display,evidence,model,label,reply,trace,clarification:false});
+        if (trace.length) replyBubble(reply,label,trace);
         remember();
         files.clear();typedVin="";stage();
       } else {
@@ -437,6 +599,11 @@ export function setupGuide($,config,openTools) {
   $("composer").onsubmit=send;
   stage();
   updateButtons();
+  if (signInResult && directChat()) {
+    open();
+    if (signInResult.status==="cancelled") error("OpenRouter sign-in was cancelled. You can try again.");
+    else if (signInResult.status!=="connected" || !connectedKey) error("Could not connect to OpenRouter. Try again or paste your key.");
+  }
   if (input.matches(":focus")) open();
   return {open,close,preferences:()=>turns.at(-1)?.reply.preferences};
 }

@@ -51,6 +51,30 @@ export const guideView=`
         <div id="numberBox" hidden><input type="text" id="guideVin" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="17-character VIN" aria-label="VIN number"><button type="button" id="saveVin" class="btn-secondary btn-small">Attach</button></div>
         <div class="attach-footer"><small>JPG, PNG or WebP · 10 MB each</small><button type="button" id="demoPair">Try sample photos</button></div>
       </section>
+      <label id="guideRouterField" hidden>OpenRouter model ID
+        <input id="guideRouterModel" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="mistralai/mistral-small-3.2" maxlength="120">
+      </label>
+      <section id="guideProvider" aria-label="Your API settings" hidden>
+        <label>Provider
+          <select id="guideProviderSelect"></select>
+        </label>
+        <label>Base URL
+          <input id="guideBaseUrl" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="guideProviderHelp" placeholder="https://api.openai.com/v1">
+        </label>
+        <label>API key
+          <input id="guideCustomKey" type="password" autocomplete="off" aria-describedby="guideProviderHelp" placeholder="Your provider’s key">
+        </label>
+        <label>Model
+          <input id="guideCustomModel" list="guideModelSuggestions" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Model ID">
+          <datalist id="guideModelSuggestions"></datalist>
+        </label>
+        <small id="guideProviderHelp">Your key goes directly to your provider for model suggestions and chat. If no suggestions appear, enter the model ID manually.</small>
+      </section>
+      <button type="button" id="guideConnect" class="btn-primary" hidden>Connect with OpenRouter (free)</button>
+      <div id="guideConnection" aria-live="polite" hidden>
+        <span>Connected to OpenRouter · <button type="button" id="guideDisconnect">Disconnect</button></span>
+        <button type="button" id="guideOverride" aria-controls="guideAuth">Use another key</button>
+      </div>
       <label id="guideAuth" hidden>OpenRouter key
         <input id="guideKey" type="password" autocomplete="off" placeholder="Remembered in this tab only">
       </label>
