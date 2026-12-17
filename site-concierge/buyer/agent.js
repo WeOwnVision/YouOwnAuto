@@ -1,4 +1,6 @@
-import { models, prompt } from "./policy.js";
+import { models, openRouterChatUrl, prompt } from "./policy.js";
+import { checkKeyHost } from "./providers.js";
+import { modelUsage,openRouterError,openRouterOptions,parseModelJson } from "./model-response.js";
 
 export function decisionMessages(state) {
   const request=state.underUsd===undefined?prompt.replace("SUV",state.bodyStyle || "SUV"):
@@ -17,8 +19,8 @@ review pauses for human review. stop ends all research, including alternatives. 
   ];
 }
 
-export function parseDecision(content, state) {
-  const parsed=JSON.parse(content);
+export function parseDecision(content, state, token) {
+  const parsed=parseModelJson(content,token);
   if (!state.allowed.includes(parsed?.action) || typeof parsed.reason!=="string" || !parsed.reason.trim()) {
     throw Error("The model did not return an allowed decision.");
   }
@@ -29,16 +31,22 @@ export function parseDecision(content, state) {
 
 // Optional direct BYOK for static deployments. The key is never stored or included in receipts.
 export async function decideWithKey(model, state, key) {
+  key=checkKeyHost(openRouterChatUrl,key);
   if (!Object.hasOwn(models,model) || !key) throw Error("Check your model and OpenRouter key.");
-  const response=await fetch("https://openrouter.ai/api/v1/chat/completions",{
+  const response=await fetch(openRouterChatUrl,{
     method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
     signal:AbortSignal.timeout(45000),
     headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
-    body:JSON.stringify({model,messages:decisionMessages(state),max_tokens:4096,
-      response_format:{type:"json_object"},reasoning:model.startsWith("qwen/")?{enabled:false}:{effort:"low"}})
+    body:JSON.stringify({model,messages:decisionMessages(state),max_tokens:4096,...openRouterOptions(model)})
+  }).catch(error=>{
+    if (error.name==="TimeoutError") throw Error("The model request timed out.");
+    throw Error("Could not reach OpenRouter.");
   });
-  if (!response.ok) throw Error("OpenRouter HTTP "+response.status);
-  const r=await response.json();
-  return {...parseDecision(r.choices?.[0]?.message?.content,state),
-    usage:{model:r.model,cost:r.usage?.cost??null,tokens:r.usage?.total_tokens??null}};
+  if (!response.ok) throw openRouterError(response.status,model);
+  try {
+    const r=await response.json();
+    return {...parseDecision(r.choices?.[0]?.message?.content,state,key),usage:modelUsage(model,r.usage)};
+  } catch {
+    throw Error("OpenRouter did not return a valid model decision.");
+  }
 }

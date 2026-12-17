@@ -1,5 +1,7 @@
 import { vinOf } from "../lib/vin-evidence.js";
-import { defaultModel } from "./policy.js";
+import { checkKeyHost } from "./providers.js";
+import { defaultModel,openRouterChatUrl } from "./policy.js";
+import { modelUsage,openRouterOptions,parseModelJson } from "./model-response.js";
 
 // The model sees exactly one photo. No filename, listing VIN, expected answer or prior conversation.
 export function photoMessages(image) {
@@ -9,34 +11,45 @@ export function photoMessages(image) {
   ];
 }
 
-export function parsePhoto(content) {
-  const raw=JSON.parse(content);
+export function badgeLabel(value) {
+  const label=typeof value==="string"?value.trim().toUpperCase():"";
+  return /^(AWD|4WD|4X4|FWD|RWD|2WD|4X2|ALL[- ]WHEEL DRIVE)$/.test(label)?label:null;
+}
+
+export function parsePhoto(content,token) {
+  const raw=parseModelJson(content,token);
   const comment=typeof raw?.comment==="string" ? raw.comment.trim().slice(0,200) : "";
   if (raw?.kind==="vin") {
     const transcription=vinOf(raw.vin);
     return transcription ? {type:"vin_photo",transcription,comment}
       : {type:"unreadable",comment:"The VIN did not pass the 17-character and check-digit tests. Try a clearer photo."};
   }
-  if (raw?.kind==="badge" && typeof raw.badge==="string") {
-    const label=raw.badge.trim().toUpperCase();
-    if (/^(AWD|4WD|4X4|FWD|RWD|2WD|4X2|ALL[- ]WHEEL DRIVE)$/.test(label)) return {type:"badge",label,comment};
-  }
+  const label=raw?.kind==="badge" && badgeLabel(raw.badge);
+  if (label) return {type:"badge",label,comment};
   return {type:"unreadable",comment:"No unambiguous VIN or drivetrain badge was found. Try a closer, well-lit photo."};
 }
 
 export async function readWithKey(image,key) {
+  key=checkKeyHost(openRouterChatUrl,key);
   if (!key) throw Error("An OpenRouter key is required.");
-  const response=await fetch("https://openrouter.ai/api/v1/chat/completions",{
+  const response=await fetch(openRouterChatUrl,{
     method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
     signal:AbortSignal.timeout(45000),
     headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
-    body:JSON.stringify({model:defaultModel,messages:photoMessages(image),max_tokens:320,
-      response_format:{type:"json_object"},reasoning:{enabled:false}})
+    body:JSON.stringify({model:defaultModel,messages:photoMessages(image),max_tokens:320,...openRouterOptions(defaultModel)})
+  }).catch(error=>{
+    if (error.name==="TimeoutError") throw Error("Photo analysis timed out.");
+    throw Error("Could not reach OpenRouter for photo analysis.");
   });
+  if (response.status===402) throw Error("Qwen photo analysis needs OpenRouter credits. Remove the photos to chat or add credits.");
   if (!response.ok) throw Error("OpenRouter HTTP "+response.status);
-  const r=await response.json();
-  return {...parsePhoto(r.choices?.[0]?.message?.content),
-    usage:{model:r.model,cost:r.usage?.cost??null,tokens:r.usage?.total_tokens??null}};
+  try {
+    const r=await response.json();
+    return {...parsePhoto(r.choices?.[0]?.message?.content,key),usage:modelUsage(defaultModel,r.usage)};
+  } catch (error) {
+    if (error.name==="TimeoutError") throw Error("Photo analysis timed out.");
+    throw Error("OpenRouter did not return a valid photo analysis.");
+  }
 }
 
 export function checkPhotoNumber(doc,listingVin) {

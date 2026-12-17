@@ -1,0 +1,918 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { askGuide, guideMessages, guideModel, validateProvider } from "../buyer/advisor.js";
+import { defaultModel, freeModel, models } from "../buyer/policy.js";
+import { finishGuideSignIn, setupGuide } from "../buyer/guide.js";
+import { decideWithKey } from "../buyer/agent.js";
+import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
+import { getSelectedByokProfile,loadTabByokSetup,saveTabByokSetup } from "../runtime/byok.js";
+import { guideView } from "../buyer/guide-view.js";
+import { readWithKey } from "../buyer/vision.js";
+import { resetOpenRouterModelsForTest } from "../buyer/providers.js";
+import { StubDocument } from "./stub_document.mjs";
+import { StubOption } from "./stub_option.mjs";
+import { Engine } from "../runtime/engine.js";
+
+const custom={baseUrl:"https://provider.example/v1/chat/completions/",model:"vendor/chat:latest"};
+const input={model:"custom",custom,message:"I commute in the city.",history:[]};
+const token="test-only-provider-key";
+const question={message:"How much do you want to spend?",cars:[]};
+const completion=content=>Response.json({choices:[{message:{content}}]});
+
+test("provider URLs accept HTTPS and exact local HTTP hosts and normalize the chat endpoint",()=>{
+  for (const [baseUrl,expected] of [
+    ["https://api.openai.com/v1/","https://api.openai.com/v1"],
+    ["https://openrouter.ai/api/v1/chat/completions","https://openrouter.ai/api/v1"],
+    ["https://api.groq.com/openai/v1/chat/completions///","https://api.groq.com/openai/v1"],
+    ["http://localhost:11434/v1","http://localhost:11434/v1"],
+    ["http://127.0.0.1:8080/","http://127.0.0.1:8080"],
+    ["HTTPS://PROVIDER.example:8443/v1/chat/completions/","https://provider.example:8443/v1"],
+    ["https://[::1]:8443/v1","https://[::1]:8443/v1"],
+    ["https://bücher.example/v1","https://xn--bcher-kva.example/v1"],
+    ["https://provider.example/v1/chat/completions/chat/completions/","https://provider.example/v1"],
+    ["https://PROVIDER.example","https://provider.example"]
+  ]) {
+    assert.deepEqual(validateProvider({...custom,baseUrl}),{baseUrl:expected,model:custom.model});
+  }
+  for (const baseUrl of ["",null,"/v1","https://","https:/example.com","https://bad host","ftp://example.com",
+    "http://[::1]","http://127.1","http://127.0.0.2","http://localhost.evil.example","http://example.com",
+    "https://user:pass@host","https://user@host","https://@host","https://host/path?query",
+    "https://host/path#hash","https://host/?","https://host/#","https://host\n/",
+    "https://evil.com\\@x","https://host:65536","http://localhost%2e","http://ｌｏｃａｌｈｏｓｔ"]) {
+    assert.throws(()=>validateProvider({...custom,baseUrl}),/base URL/);
+  }
+});
+
+test("free-form model validation does not extend the hosted model allowlist",()=>{
+  for (const model of ["a","z".repeat(120),custom.model]) {
+    assert.equal(validateProvider({...custom,model}).model,model);
+    assert.equal(guideModel("custom",model),model);
+  }
+  for (const model of [undefined,null,2,""," "," bad","a b","a\n","a\tb","a\u0000b","a\u007fb","a".repeat(121)]) {
+    assert.throws(()=>validateProvider({...custom,model}),/model name/);
+  }
+  assert.throws(()=>guideModel("custom"),/available chat model/);
+  assert.throws(()=>guideModel(custom.model),/available chat model/);
+  assert.equal(Object.keys(models).length,5);
+  assert.equal(models["google/gemma-4-31b-it:free"],"Gemma 4 31B (free)");
+});
+
+test("custom chat bypasses hosting, omits reasoning and sends its key only in Authorization",async t=>{
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    calls.push({url,...options});
+    return calls.length===1?new Response(null,{status:400}):completion("```json\n"+JSON.stringify(question)+"\n```");
+  });
+  const reply=await askGuide(input,{chat:true},token);
+  assert.equal(reply.message,question.message);
+  assert.deepEqual(reply.cars,[]);
+  assert.equal(calls.length,2);
+  for (const [i,{headers,...request}] of calls.entries()) {
+    assert.equal(request.url,"https://provider.example/v1/chat/completions");
+    assert.equal(request.method,"POST");
+    assert.equal(request.credentials,"omit");
+    assert.equal(request.redirect,"error");
+    assert.equal(request.referrerPolicy,"no-referrer");
+    assert.deepEqual(headers,{"Content-Type":"application/json",Authorization:"Bearer "+token});
+    assert.ok(!JSON.stringify(request).includes(token));
+    assert.deepEqual(JSON.parse(request.body),{model:custom.model,messages:guideMessages(input),max_tokens:4096,
+      ...(i===0?{response_format:{type:"json_object"}}:{})});
+  }
+});
+
+test("a shortlist retry reuses the accepted format and custom token limit even with a preset model name",async t=>{
+  const bodies=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    bodies.push(JSON.parse(options.body));
+    if (bodies.length===1) return new Response(null,{status:400});
+    if (bodies.length===2) return completion(JSON.stringify(question));
+    return completion(JSON.stringify({message:"Try this compact.",cars:[
+      {make:"Toyota",model:"Corolla",fit:"Easy to park.",tradeoff:"Small trunk."}]}));
+  });
+  const reply=await askGuide({...input,custom:{...custom,model:defaultModel},message:"Just recommend."},null,token);
+  assert.equal(reply.cars.length,1);
+  assert.deepEqual(bodies.map(b=>!!b.response_format),[true,false,false]);
+  assert.ok(bodies.every(b=>b.max_tokens===4096 && !("reasoning" in b)));
+  assert.match(bodies[2].messages[0].content,/previous response had no usable cards/);
+});
+
+test("the format fallback is bounded and no provider error can echo credentials",async t=>{
+  for (const [result,expectedCalls,pattern] of [
+    [()=>new Response(token,{status:400}),2,/HTTP 400/],
+    [()=>Response.json({error:token},{status:401}),1,/HTTP 401/],
+    [()=>{throw Error(token);},1,/CORS/],
+    [()=>completion(token),1,/valid JSON/],
+    [()=>completion(JSON.stringify({...question,memory:token})),1,/valid JSON/]
+  ]) {
+    const api=t.mock.method(globalThis,"fetch",async()=>result());
+    await assert.rejects(askGuide(input,null,token),error=>pattern.test(error.message) && !error.message.includes(token));
+    assert.equal(api.mock.callCount(),expectedCalls);
+    api.mock.restore();
+  }
+});
+
+test("the 400 fallback gets a fresh timeout and a timeout while streaming its body is reported safely",async t=>{
+  const controllers=[];
+  t.mock.method(AbortSignal,"timeout",()=>{
+    const controller=new AbortController();
+    controllers.push(controller);
+    return controller.signal;
+  });
+  const requests=[];
+  t.mock.method(globalThis,"fetch",async (_url,{signal,body})=>{
+    requests.push({signal,body:JSON.parse(body)});
+    if (requests.length===1) {
+      controllers[0].abort(new DOMException(token,"TimeoutError"));
+      return new Response(null,{status:400});
+    }
+    assert.equal(signal.aborted,false);
+    return {ok:true,json:async()=>{
+      controllers[1].abort(new DOMException(token,"TimeoutError"));
+      throw signal.reason;
+    }};
+  });
+  await assert.rejects(askGuide(input,null,token),error=>error.message==="The request timed out.");
+  assert.equal(requests.length,2);
+  assert.notEqual(requests[0].signal,requests[1].signal);
+  assert.deepEqual(requests.map(request=>!!request.body.response_format),[true,false]);
+});
+
+test("credentials echoed as JSON-escaped text are rejected before the model reply can be retained",async t=>{
+  const escapedKey='provider-"quoted\\key';
+  t.mock.method(globalThis,"fetch",async()=>completion(JSON.stringify({...question,
+    memory:"A response containing "+escapedKey+" within a sentence."
+  })));
+  await assert.rejects(askGuide(input,null,escapedKey),error=>
+    /valid JSON/.test(error.message) && !error.message.includes(escapedKey));
+});
+
+test("the separate photo path hides transport and malformed JSON details that contain its key",async t=>{
+  const photoKey="private-photo-key";
+  const failure=t.mock.method(globalThis,"fetch",async()=>{throw Error(photoKey);});
+  await assert.rejects(readWithKey("fixture-image",photoKey),error=>
+    /Could not reach OpenRouter/.test(error.message) && !error.message.includes(photoKey));
+  failure.mock.restore();
+  t.mock.method(globalThis,"fetch",async()=>completion(photoKey));
+  await assert.rejects(readWithKey("fixture-image",photoKey),error=>
+    /valid photo analysis/.test(error.message) && !error.message.includes(photoKey));
+});
+
+test("invalid custom settings never fall back to a hosted call",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async()=>assert.fail("unexpected request"));
+  await assert.rejects(askGuide(input,{chat:true},""),/API key/);
+  await assert.rejects(askGuide({...input,custom:{...custom,model:"bad model"}},{chat:true},token),/model name/);
+  await assert.rejects(askGuide({...input,custom:{...custom,baseUrl:"http://example.com"}},{chat:true},token),/base URL/);
+  assert.equal(api.mock.callCount(),0);
+});
+
+function setupUi(t,config={chat:true}) {
+  const saved=new Map();
+  const storage=map=>({getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)});
+  const globals={Option:StubOption,location:new URL("https://carproof.example/"),matchMedia:()=>({matches:false}),
+    sessionStorage:storage(saved),localStorage:storage(new Map()),
+    history:{replaceState:(_state,_title,address)=>{location.href=new URL(address,location).href;}},
+    createImageBitmap:async()=>({width:1,height:1,close(){}}),document:null};
+  for (const [name,value] of Object.entries(globals)) {
+    const old=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+    t.after(()=>{
+      if (old) Object.defineProperty(globalThis,name,old);
+      else delete globalThis[name];
+    });
+  }
+  function mount(signIn) {
+    const doc=globalThis.document=StubDocument.fromHtml(guideView);
+    doc.provide("#agent-app",[]);
+    const $=id=>doc.getElementById(id);
+    $("chatBody").hidden=false;
+    $("chatInput").matches=()=>false;
+    $("chatModel").add=option=>$("chatModel").append(option);
+    $("chatModel").value=defaultModel;
+    const create=doc.createElement.bind(doc);
+    doc.createElement=tag=>tag==="canvas"?{
+      getContext:()=>({drawImage(){},fillRect(){}}),toDataURL:()=>"data:image/jpeg;base64,AA=="
+    }:create(tag);
+    setupGuide($,config,undefined,signIn);
+    return $;
+  }
+  // Keep the network and site-state read local to the fixture.
+  t.mock.method(Engine.prototype,"runTurn",async function(text) {
+    const network={name:"carproof_concierge",getAgentSpec:()=>({})};
+    const actions={entries:new Map([["state",{effect:"read"}]])};
+    const tools={
+      buildToolTable:async()=>({toolByName:new Map([["website_get_site_state",{kind:"website",ref:"state"}]])}),
+      dispatchToolCall:async()=>({status:"succeeded",result:{}})
+    };
+    return {text:await this.agentRunner({network,actions,trace:this.trace,isTop:true},"concierge_assistant",text,null,null,tools)};
+  });
+  return {mount,saved};
+}
+
+const connectedToken="sk-or-test-only-connected";
+const sendMessage=($,message="What does AWD mean?")=>{
+  $("chatInput").value=message;
+  return $("composer").onsubmit({preventDefault(){}});
+};
+
+test("Connect is available only for standalone chat with OpenRouter sign-in support",async t=>{
+  const {mount}=setupUi(t,null);
+  const available=t.mock.method(OpenRouterConnect,"isAvailable",()=>false);
+  let $=mount();
+  assert.equal($("guideConnect").hidden,true);
+  assert.equal($("guideAuth").hidden,false);
+  available.mock.mockImplementation(()=>true);
+  $=mount();
+  assert.equal($("guideConnect").hidden,false);
+  assert.match(guideView,/<button type="button" id="guideConnect"[^>]*>Connect with OpenRouter \(free\)<\/button>/);
+  assert.match(guideView,/id="guideConnection" aria-live="polite"/);
+  const connect=t.mock.method(OpenRouterConnect,"connect",async (label,report)=>report("Can’t open sign-in.","warn"));
+  await $("guideConnect").onclick();
+  assert.equal(connect.mock.calls[0].arguments[0],"YourOwnAuto Guide (carproof.example)");
+  assert.equal($("guideError").textContent,"Can’t open sign-in.");
+  assert.equal($("guideConnect").disabled,false);
+});
+
+test("hosted chat ignores a saved OpenRouter account even when sign-in is available",async t=>{
+  const {mount}=setupUi(t);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  OpenRouterConnect.saveKey(connectedToken);
+  const $=mount();
+  assert.equal($("guideConnect").hidden,true);
+  assert.equal($("guideConnection").hidden,true);
+  assert.equal($("chatModel").value,defaultModel);
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json(question));
+  await sendMessage($);
+  assert.equal(api.mock.calls[0].arguments[0],"./api/buyer/chat");
+  assert.ok(!JSON.stringify(api.mock.calls[0].arguments).includes(connectedToken));
+});
+
+test("the Guide defers to a runtime panel, otherwise finishes one sign-in and restores the model page",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  const finish=t.mock.method(OpenRouterConnect,"finish");
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  const exchange=t.mock.method(globalThis,"fetch",async()=>Response.json({key:connectedToken}));
+  location.href="https://carproof.example/model.html?make=HONDA&model=Fit#car-guide";
+  const original=location.href;
+  let redirect;
+  location.assign=url=>{redirect=new URL(url);};
+  const before=mount();
+  document.provide("#agent-app",[{}]);
+  assert.equal(await finishGuideSignIn(),null);
+  assert.equal(finish.mock.callCount(),0);
+  document.provide("#agent-app",[]);
+  await before("guideConnect").onclick();
+  assert.equal(before("guideError").textContent,"Opening OpenRouter...");
+  location.href=redirect.searchParams.get("callback_url")+"?code=test&state="+redirect.searchParams.get("state");
+  const pending=finishGuideSignIn();
+  assert.equal(location.href,original);
+  assert.equal(finishGuideSignIn(),pending);
+  saved.set("carproof.guide.v1.model","custom");
+  const $=mount(await pending);
+  assert.equal(finish.mock.callCount(),1);
+  assert.equal(exchange.mock.callCount(),1);
+  assert.equal(exchange.mock.calls[0].arguments[0],OpenRouterConnect.KEYS_URL);
+  assert.equal($("chatModel").value,OpenRouterConnect.MODEL);
+  assert.equal($("guideConnection").hidden,false);
+  assert.equal($("guideAuth").hidden,true);
+  assert.equal($("guideConnect").hidden,true);
+  assert.equal($("guideKey").value,"");
+  assert.match($("privacy").textContent,/saved in this browser/);
+  assert.ok(!JSON.stringify(document.snapshot()).includes(connectedToken));
+  $("guideDisconnect").onclick();
+  assert.equal($("guideConnection").hidden,true);
+  assert.equal($("guideAuth").hidden,false);
+  assert.equal($("guideConnect").hidden,false);
+  await sendMessage($);
+  assert.equal(exchange.mock.callCount(),1);
+  assert.equal(getSelectedByokProfile().key,connectedToken);
+  assert.equal(loadTabByokSetup().key,connectedToken);
+});
+
+test("saved profile powers Gemma and paid chat, while a pasted key takes priority",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  OpenRouterConnect.saveKey(connectedToken);
+  saveTabByokSetup(null);
+  const $=mount();
+  const api=t.mock.method(globalThis,"fetch",async()=>completion("```json\n"+JSON.stringify(question)+"\n```"));
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+  assert.equal($("thread").children.at(-1).children[0].textContent,models[freeModel]);
+  $("chatModel").value=defaultModel;
+  $("chatModel").onchange();
+  assert.match($("privacy").textContent,/charges may apply/);
+  await sendMessage($);
+  assert.ok(!JSON.stringify(document.snapshot()).includes(connectedToken));
+  $("guideOverride").onclick();
+  assert.equal($("guideAuth").hidden,false);
+  $("guideKey").value="  manual-test-key  ";
+  $("guideKey").oninput();
+  assert.match($("privacy").textContent,/pasted key overrides/);
+  await sendMessage($);
+  assert.equal(api.mock.callCount(),3);
+  for (const [i,call] of api.mock.calls.entries()) {
+    const [url,{headers,body}]=call.arguments;
+    assert.equal(url,OpenRouterConnect.ROUTER+"/chat/completions");
+    assert.equal(headers.Authorization,"Bearer "+(i===2?"manual-test-key":connectedToken));
+    assert.doesNotMatch(body,/sk-or-test-only-connected|manual-test-key/);
+    const data=JSON.parse(body);
+    assert.equal(data.model,i===0?freeModel:defaultModel);
+    assert.equal("response_format" in data,i!==0);
+    assert.equal("reasoning" in data,i!==0);
+  }
+  assert.doesNotMatch(JSON.stringify([...saved]),/sk-or-test-only-connected|manual-test-key/);
+});
+
+test("a tab set up for another router cannot supply an OpenRouter credential",async t=>{
+  const {mount}=setupUi(t,null);
+  OpenRouterConnect.saveKey(connectedToken);
+  saveTabByokSetup({router:custom.baseUrl,key:token});
+  const api=t.mock.method(globalThis,"fetch",async()=>assert.fail("no network expected"));
+  const $=mount();
+  assert.equal($("guideConnection").hidden,true);
+  await sendMessage($);
+  assert.equal(api.mock.callCount(),0);
+});
+
+test("connected photos use Qwen with the tab key, including alongside a custom chat provider",async t=>{
+  const {mount}=setupUi(t,null);
+  saveTabByokSetup({router:OpenRouterConnect.ROUTER,key:connectedToken});
+  const $=mount();
+  const requests=[];
+  t.mock.method(globalThis,"fetch",async (url,{headers,body})=>{
+    if (url instanceof URL) return new Response("sample",{headers:{"Content-Type":"image/jpeg"}});
+    requests.push({url,headers,body});
+    return completion(JSON.stringify(url.startsWith(OpenRouterConnect.ROUTER)?{kind:"badge",badge:"AWD"}:question));
+  });
+  $("chatModel").value="custom";
+  $("chatModel").onchange();
+  $("guideBaseUrl").value=custom.baseUrl;
+  $("guideCustomModel").value=custom.model;
+  $("guideCustomKey").value=token;
+  await $("demoPair").onclick();
+  assert.equal($("guideError").textContent,"");
+  assert.equal($("guideAuth").hidden,true);
+  assert.match($("privacy").textContent,/Qwen.*OpenRouter.*charges may apply/);
+  await sendMessage($,"What is on these badges?");
+  assert.equal(requests.length,3);
+  for (const photo of requests.slice(0,2)) {
+    assert.equal(photo.headers.Authorization,"Bearer "+connectedToken);
+    assert.equal(JSON.parse(photo.body).model,defaultModel);
+    assert.ok(!photo.body.includes(connectedToken));
+  }
+  assert.equal(requests[2].headers.Authorization,"Bearer "+token);
+  assert.ok(!JSON.stringify(requests[2]).includes(connectedToken));
+});
+
+test("OpenRouter credit and free quota failures give actionable messages without leaking secrets",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async()=>new Response(connectedToken,{status:402}));
+  await assert.rejects(askGuide({message:"Hello",model:defaultModel},null,connectedToken),
+    {message:"This model needs OpenRouter credits. Pick Gemma 4 31B (free) or add credits."});
+  api.mock.mockImplementation(async()=>new Response(connectedToken,{status:429}));
+  await assert.rejects(askGuide({message:"Hello",model:freeModel},null,connectedToken),
+    {message:"The free model allows about 20 requests a minute and 50 a day. Wait a moment or add your own key."});
+  api.mock.mockImplementation(async()=>{throw Error(connectedToken);});
+  await assert.rejects(askGuide({message:"Hello",model:freeModel},null,connectedToken),{message:"Could not reach OpenRouter."});
+  api.mock.mockImplementation(async()=>completion(JSON.stringify({kind:"badge",badge:"AWD",comment:connectedToken})));
+  await assert.rejects(readWithKey("fixture-image",connectedToken),/valid photo analysis/);
+});
+
+test("Seller tools block foreign keys before decision and vision requests",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:403}));
+  for (const key of ["sk-ant-fixture","Bearer sk-ant-fixture",'"xai-test"']) {
+    await assert.rejects(decideWithKey(defaultModel,{},key),/key belongs/);
+    await assert.rejects(readWithKey("image",key),/key belongs/);
+  }
+  assert.equal(api.mock.callCount(),0);
+});
+
+test("short keys embedded in memory never enter tab history or the next provider request",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  const api=t.mock.method(globalThis,"fetch",async()=>completion(JSON.stringify({...question,memory:"API-Key=abc123"})));
+  const $=mount();
+  selectChat($,"custom");
+  enter($,"guideBaseUrl",custom.baseUrl);
+  enter($,"guideCustomModel",custom.model);
+  enter($,"guideCustomKey","abc123");
+  await sendMessage($);
+  assert.equal(api.mock.callCount(),1);
+  assert.ok(!JSON.stringify([...saved]).includes("abc123"));
+  selectChat($,freeModel);
+  enter($,"guideKey",connectedToken);
+  await sendMessage($);
+  assert.ok(!api.mock.calls.at(-1).arguments[1].body.includes("abc123"));
+  assert.ok(!JSON.stringify([...saved]).includes("abc123"));
+});
+
+test("photo-only OAuth returns to the custom chat and keeps local history off OpenRouter",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  t.mock.method(OpenRouterConnect,"connect",async()=>{});
+  const posts=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (url instanceof URL) return new Response("sample",{headers:{"Content-Type":"image/jpeg"}});
+    posts.push([url,options.body]);
+    return completion(JSON.stringify(question));
+  });
+  const $=mount();
+  selectChat($,"custom");
+  chooseProvider($,"ollama");
+  enter($,"guideCustomModel","local-chat");
+  await sendMessage($,"I commute locally with my kid");
+  await $("demoPair").onclick();
+  await $("guideConnect").onclick();
+  saveTabByokSetup({router:OpenRouterConnect.ROUTER,key:connectedToken});
+  const back=mount({status:"connected"});
+  assert.equal(back("chatModel").value,"custom");
+  assert.equal(saved.get("carproof.guide.v1.model"),"custom");
+  await sendMessage(back);
+  assert.equal(posts.length,2);
+  assert.ok(posts.every(([url])=>url.startsWith("http://localhost:11434/")));
+  assert.match(posts[1][1],/commute locally/);
+});
+
+test("model fields reject active secrets and key prefixes before storage, labels or chat",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  const api=t.mock.method(globalThis,"fetch",async()=>completion(JSON.stringify(question)));
+  const $=mount();
+  selectChat($,"custom");
+  for (const [secret,id] of [["xai-fixture","xai-fixture"],["abc123","abc123"],["abc123","sk-ant-other"],["abc123","sk-proj-test"]]) {
+    enter($,"guideCustomKey",secret);
+    enter($,"guideCustomModel",id);
+    await sendMessage($);
+    assert.equal(api.mock.callCount(),0);
+    assert.equal($("guideCustomModel").value,"");
+    assert.ok(!JSON.stringify([...saved]).includes(id));
+    assert.equal($("thread").children.length,0);
+    assert.ok(!$("guideError").textContent.includes(id));
+  }
+  selectChat($,"openrouter-other");
+  enter($,"guideKey","abc123");
+  enter($,"guideRouterModel","vendor/abc123");
+  assert.equal($("guideRouterModel").value,"");
+  assert.ok(!$("privacy").textContent.includes("abc123"));
+  assert.ok(!saved.has("carproof.guide.v1.routerModel"));
+  await assert.rejects(askGuide({...input,custom:{...custom,model:"abc123"}},null,"Bearer abc123"),/model/i);
+  assert.equal(api.mock.callCount(),0);
+});
+
+test("Seller tools require a key for the active decision and photo services independently",async t=>{
+  setupUi(t);
+  location.href="http://localhost:8080/";
+  let config;
+  t.mock.method(globalThis,"fetch",async url=>url==="./api/buyer/config"?Response.json(config):
+    new Response("sample",{headers:{"Content-Type":"image/jpeg"}}));
+  for (const models of [true,false]) {
+    config={models,vision:!models};
+    const doc=globalThis.document=new StubDocument();
+    const $=id=>doc.getElementById(id);
+    doc.provide("#agent-app",[{}]);
+    $("buyer-dock").attachShadow=()=>doc;
+    $("buyer").elements={branch:{value:"a"},side:{value:"seller"}};
+    $("seller").classList={toggle(){}};
+    $("mode").provide('option[value="live"]',[{}]);
+    $("chatInput").matches=()=>false;
+    $("chatModel").value=defaultModel;
+    $("model").value=defaultModel;
+    for (const field of ["model","chatModel","engine"]) $(field).add=o=>$(field).append(o);
+    const create=doc.createElement.bind(doc);
+    doc.createElement=tag=>tag==="canvas"?{getContext:()=>({drawImage(){},fillRect(){}}),
+      toDataURL:()=>"data:image/jpeg;base64,AA=="}:create(tag);
+    await import("../buyer/page.js?models="+models);
+    const required=value=>{
+      assert.equal($("auth").hidden,!value);
+      assert.equal($("key").required,value);
+    };
+    required(true);
+    $("buyer").elements.branch.value="c";
+    $("buyer").onchange();
+    required(!models);
+    $("enterVin").onclick();
+    required(false);
+    $("badgeExample").onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal($("readerName").textContent,"Qwen 3.8 Flash");
+    required(!config.vision);
+  }
+});
+
+test("custom chat never uses a photo key as a model or accepts it in a reply",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  const posts=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (url instanceof URL) return new Response("sample",{headers:{"Content-Type":"image/jpeg"}});
+    posts.push(url);
+    return completion(JSON.stringify(url.startsWith(OpenRouterConnect.ROUTER)?{kind:"badge",badge:"AWD"}:
+      {...question,memory:"API-Key=abc123"}));
+  });
+  const $=mount();
+  selectChat($,"custom");
+  chooseProvider($,"ollama");
+  await $("demoPair").onclick();
+  enter($,"guideKey","abc123");
+  enter($,"guideCustomModel","abc123");
+  await sendMessage($);
+  assert.equal(posts.length,0);
+  assert.equal($("guideCustomModel").value,"");
+  enter($,"guideCustomModel","local-chat");
+  await sendMessage($);
+  assert.equal(posts.length,3);
+  assert.ok(!JSON.stringify([...saved]).includes("abc123"));
+  assert.ok(!$("guideError").textContent.includes("abc123"));
+});
+
+test("hosted chat parsing and service errors hide a previously used custom credential",async t=>{
+  const {mount}=setupUi(t,{chat:true});
+  const api=t.mock.method(globalThis,"fetch",async()=>completion(JSON.stringify(question)));
+  const $=mount();
+  selectChat($,"custom");
+  enter($,"guideBaseUrl",custom.baseUrl);
+  enter($,"guideCustomModel",custom.model);
+  enter($,"guideCustomKey","abc123");
+  await sendMessage($);
+  selectChat($,defaultModel);
+  for (const response of [new Response("abc123"),Response.json({error:"echo abc123"},{status:400})]) {
+    api.mock.mockImplementation(async()=>response);
+    await sendMessage($);
+    assert.ok($("guideError").textContent);
+    assert.doesNotMatch($("guideError").textContent,/abc123|Unexpected token/);
+  }
+});
+
+test("the shared model picker also supports fenced Gemma decisions without structured output",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async()=>completion('```json\n{"action":"stop","reason":"Done."}\n```'));
+  const result=await decideWithKey(freeModel,{allowed:["stop"]},connectedToken);
+  assert.equal(result.action,"stop");
+  const body=JSON.parse(api.mock.calls[0].arguments[1].body);
+  assert.equal("response_format" in body,false);
+  assert.equal("reasoning" in body,false);
+});
+
+test("custom UI separates photo credentials and restores only the provider, label and chat",async t=>{
+  const {mount,saved}=setupUi(t);
+  const routerKey="openrouter-photo-test-key";
+  const api=t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (url instanceof URL && url.pathname.endsWith("-sample.jpg")) return new Response("sample",{headers:{"Content-Type":"image/jpeg"}});
+    if (url==="https://openrouter.ai/api/v1/chat/completions") {
+      assert.equal(options.headers.Authorization,"Bearer "+routerKey);
+      return completion(JSON.stringify({kind:"badge",badge:"AWD"}));
+    }
+    assert.equal(options.headers.Authorization,"Bearer "+token);
+    assert.ok(!options.body.includes("data:image/"));
+    return completion(JSON.stringify(question));
+  });
+  const $=mount();
+  const picker=$("chatModel");
+  assert.equal(picker.children.at(-1).value,"custom");
+  assert.equal($("guideProvider").hidden,true);
+  picker.value="custom";
+  picker.onchange();
+  assert.equal($("guideProvider").hidden,false);
+  assert.equal($("guideAuth").hidden,true);
+  $("guideBaseUrl").value=custom.baseUrl;
+  $("guideBaseUrl").oninput();
+  assert.match($("privacy").textContent,/Your provider \(provider\.example\) gets recent chat/);
+  const send=()=>$("composer").onsubmit({preventDefault(){}});
+  $("chatInput").value=input.message;
+  await send();
+  assert.match($("guideError").textContent,/API key and model/);
+  assert.equal(api.mock.callCount(),0);
+  $("guideCustomModel").value=custom.model;
+  $("guideCustomKey").value=token;
+  await send();
+  assert.equal($("guideError").textContent,"");
+  assert.equal(api.mock.calls[0].arguments[0],"https://provider.example/v1/chat/completions");
+  assert.equal($("thread").children.at(-1).children[0].textContent,custom.model);
+  assert.ok(!JSON.stringify([...saved]).includes(token));
+  await $("demoPair").onclick();
+  assert.equal($("guideAuth").hidden,false);
+  assert.match($("guideError").textContent,/separate OpenRouter key/);
+  await send();
+  assert.equal(api.mock.callCount(),3); // One chat request and two sample images, no vision call.
+  $("guideKey").value=routerKey;
+  await send();
+  assert.equal(api.mock.callCount(),6);
+  assert.match(api.mock.calls[5].arguments[1].body,/AWD badge/);
+  assert.doesNotMatch(JSON.stringify([...saved]),new RegExp(token+"|"+routerKey));
+  const restored=mount();
+  assert.equal(restored("chatModel").value,"custom");
+  assert.equal(restored("guideBaseUrl").value,"https://provider.example/v1");
+  assert.equal(restored("guideCustomModel").value,custom.model);
+  assert.equal(restored("guideCustomKey").value,"");
+  assert.equal(restored("guideProvider").hidden,false);
+  assert.equal(restored("guideAuth").hidden,true);
+  assert.equal(restored("thread").children.at(-1).children[0].textContent,custom.model);
+});
+
+test("hosted chat without hosted vision offers a Qwen key for a preset model",async t=>{
+  const {mount}=setupUi(t);
+  const api=t.mock.method(globalThis,"fetch",async url=>{
+    assert.ok(url instanceof URL && url.pathname.endsWith("-sample.jpg"));
+    return new Response("sample",{headers:{"Content-Type":"image/jpeg"}});
+  });
+  const $=mount();
+  assert.equal($("guideAuth").hidden,true);
+  await $("demoPair").onclick();
+  assert.equal($("guideAuth").hidden,false);
+  await $("composer").onsubmit({preventDefault(){}});
+  assert.match($("guideError").textContent,/Enter an OpenRouter key/);
+  assert.equal($("guideKey").focused,true);
+  assert.equal(api.mock.callCount(),2);
+});
+
+test("same-origin endpoint edits keep the key, while a new origin requires re-entry before any request",async t=>{
+  const {mount,saved}=setupUi(t);
+  const storage="carproof.guide.v1";
+  saved.set(storage+".model","custom");
+  saved.set(storage+".provider",JSON.stringify(custom));
+  saved.set(storage,JSON.stringify([{
+    display:"Bana araba lazım",model:defaultModel,evidence:"",reply:question
+  }]));
+  const api=t.mock.method(globalThis,"fetch",async()=>completion(JSON.stringify(question)));
+  const $=mount();
+  const send=()=>$("composer").onsubmit({preventDefault(){}});
+  assert.equal($("guideProvider").hidden,false);
+  assert.equal($("thread").children.at(-1).children[0].textContent,models[defaultModel]);
+  assert.match(guideView,/id="guideBaseUrl"[^>]*aria-describedby="guideProviderHelp"/);
+  assert.match(guideView,/id="guideCustomKey"[^>]*aria-describedby="guideProviderHelp"/);
+  $("guideCustomKey").value=token;
+  $("guideCustomKey").oninput();
+  $("guideBaseUrl").value="HTTPS://PROVIDER.EXAMPLE/new/v1/";
+  $("guideBaseUrl").oninput();
+  assert.equal($("guideCustomKey").value,token);
+  $("chatInput").value=input.message;
+  await send();
+  assert.equal(api.mock.calls[0].arguments[0],"https://provider.example/new/v1/chat/completions");
+  $("guideBaseUrl").value="https://provider.example:8443/new/v1/";
+  $("guideBaseUrl").oninput();
+  $("chatInput").value="Evet.";
+  await send();
+  assert.equal(api.mock.callCount(),1);
+  assert.equal($("guideCustomKey").value,"");
+  assert.equal($("guideCustomKey").focused,true);
+  assert.match($("guideError").textContent,/address changed/);
+  assert.ok(!JSON.stringify([...saved]).includes(token));
+});
+
+function selectChat($,value) {
+  $("chatModel").value=value;
+  $("chatModel").onchange();
+}
+function enter($,field,value) {
+  $(field).value=value;
+  $(field).oninput();
+}
+function chooseProvider($,id) {
+  $("guideProviderSelect").value=id;
+  $("guideProviderSelect").onchange();
+}
+
+test("other OpenRouter models restore after sign-in and reload, check one public list and prefer a pasted key",async t=>{
+  t.after(resetOpenRouterModelsForTest);
+  const {mount,saved}=setupUi(t,null);
+  const paid="mistralai/mistral-small-3.2",free="vendor/model:free",pasted="sk-or-pasted-example";
+  const api=t.mock.method(globalThis,"fetch",async (_url,options)=>options.method==="GET"
+    ?Response.json({data:[{id:paid},{id:free}]}):completion("```json\n"+JSON.stringify(question)+"\n```"));
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  let $=mount();
+  assert.equal($("guideRouterField").hidden,true);
+  assert.ok($("chatModel").children.some(o=>o.value==="openrouter-other" && o.textContent==="Other OpenRouter model…"));
+  selectChat($,"openrouter-other");
+  assert.equal($("guideRouterField").hidden,false);
+  assert.equal($("guideProvider").hidden,true);
+  enter($,"guideRouterModel",paid);
+  await sendMessage($);
+  assert.match($("guideError").textContent,/Connect with OpenRouter/);
+  assert.equal($("guideConnect").hidden,false);
+  assert.equal(api.mock.callCount(),0);
+  OpenRouterConnect.saveKey(connectedToken);
+  // The existing OAuth runtime owns its tab credentials. Guide must not copy them.
+  const credentialEntries=()=>[...saved].filter(([,value])=>value.includes(connectedToken) || value.includes(pasted));
+  const beforeGuide=credentialEntries();
+  $=mount({status:"connected"});
+  assert.equal($("chatModel").value,"openrouter-other");
+  assert.equal($("guideRouterModel").value,paid);
+  assert.equal($("guideConnection").hidden,false);
+  assert.equal($("guideKey").value,"");
+  assert.ok($("privacy").textContent.includes("OpenRouter shares recent chat with "+paid));
+  assert.match($("privacy").textContent,/Paid model: needs OpenRouter credits/);
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+  assert.equal($("thread").children.at(-1).children[0].textContent,paid);
+  $("guideOverride").onclick();
+  enter($,"guideKey",pasted);
+  enter($,"guideRouterModel",free);
+  assert.doesNotMatch($("privacy").textContent,/Paid model|charges may apply/);
+  await sendMessage($);
+  enter($,"guideRouterModel","missing/model");
+  await sendMessage($);
+  assert.match($("guideError").textContent,/OpenRouter has no model named missing\/model/);
+  assert.equal(api.mock.callCount(),3);
+  const [get,...posts]=api.mock.calls.map(call=>call.arguments);
+  assert.equal(get[0],OpenRouterConnect.ROUTER+"/models");
+  assert.equal(get[1].credentials,"omit");
+  assert.equal(get[1].headers?.Authorization,undefined);
+  for (const [i,[url,options]] of posts.entries()) {
+    assert.equal(url,OpenRouterConnect.ROUTER+"/chat/completions");
+    assert.equal(options.headers.Authorization,"Bearer "+[connectedToken,pasted][i]);
+    assert.ok(!options.body.includes(connectedToken) && !options.body.includes(pasted));
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,[paid,free][i]);
+    assert.equal("reasoning" in body,false);
+    assert.deepEqual(body.response_format,{type:"json_object"});
+  }
+  enter($,"guideRouterModel",free);
+  $=mount();
+  assert.equal($("chatModel").value,"openrouter-other");
+  assert.equal($("guideRouterModel").value,free);
+  assert.equal($("guideKey").value,"");
+  assert.equal($("thread").children.at(-1).children[0].textContent,free);
+  assert.deepEqual(credentialEntries(),beforeGuide);
+});
+
+test("changing provider cannot rebind a previous key through a cosmetic input event",async t=>{
+  const {mount}=setupUi(t);
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json({data:[]}));
+  const $=mount();
+  selectChat($,"custom");
+  chooseProvider($,"openai");
+  enter($,"guideCustomKey","sk-fixture-example");
+  chooseProvider($,"deepseek");
+  enter($,"guideCustomKey",$("guideCustomKey").value+" ");
+  await $("guideCustomModel").onfocus();
+  assert.equal(api.mock.callCount(),0);
+  enter($,"guideCustomKey",'Bearer "sk-fixture-example"');
+  await $("guideCustomModel").onfocus();
+  assert.equal(api.mock.callCount(),0);
+  enter($,"guideCustomKey","sk-new-fixture");
+  await $("guideCustomModel").onfocus();
+  assert.equal(api.mock.calls[0].arguments[1].headers.Authorization,"Bearer sk-new-fixture");
+  enter($,"guideCustomKey","sk-fixture-example");
+  await $("guideCustomModel").onfocus();
+  assert.equal(api.mock.callCount(),1);
+});
+
+test("the provider picker fills the base, respects manual URLs and prevents wrong-host discovery and chat",async t=>{
+  const {mount}=setupUi(t);
+  const api=t.mock.method(globalThis,"fetch",async()=>assert.fail("No key should leave the browser"));
+  const $=mount();
+  selectChat($,"custom");
+  assert.equal($("guideProviderSelect").children.length,11);
+  chooseProvider($,"openai");
+  assert.equal($("guideBaseUrl").value,"https://api.openai.com/v1");
+  enter($,"guideCustomKey","sk-proj-ambiguous");
+  assert.equal($("guideProviderSelect").value,"openai");
+  enter($,"guideCustomKey","sk-ant-claude-fixture");
+  assert.equal($("guideProviderSelect").value,"anthropic");
+  assert.equal($("guideBaseUrl").value,"https://api.anthropic.com");
+  chooseProvider($,"other");
+  assert.equal($("guideBaseUrl").value,"");
+  enter($,"guideBaseUrl","https://api.openai.com/v1");
+  enter($,"guideCustomKey","xai-sensitive-fixture");
+  assert.equal($("guideBaseUrl").value,"https://api.openai.com/v1");
+  await $("guideCustomModel").onfocus();
+  enter($,"guideCustomModel","test-chat");
+  await sendMessage($);
+  assert.equal(api.mock.callCount(),0);
+  assert.match($("guideError").textContent,/key belongs to xAI/);
+  assert.doesNotMatch($("guideError").textContent,/sensitive-fixture/);
+});
+
+test("model focus loads 200 sorted suggestions once, invalidates on key change and permits manual entry after failure",async t=>{
+  const {mount,saved}=setupUi(t);
+  const first="xai-first-fixture",second="xai-second-fixture";
+  const data=Array.from({length:205},(_,i)=>({id:"model-"+String(204-i).padStart(3,"0")}));
+  const api=t.mock.method(globalThis,"fetch",async (_url,options)=>{
+    if (options.method==="POST") return completion(JSON.stringify(question));
+    if (options.headers.Authorization==="Bearer "+second) throw Error(second);
+    return Response.json({data:[{id:"echo-"+first},null,{id:5},...data]});
+  });
+  const $=mount();
+  selectChat($,"custom");
+  enter($,"guideCustomKey",first);
+  assert.equal($("guideProviderSelect").value,"xai");
+  assert.equal(api.mock.callCount(),0);
+  const focus=()=>$("guideCustomModel").onfocus();
+  const ids=()=>$("guideModelSuggestions").children.map(o=>o.value);
+  await Promise.all([focus(),focus()]);
+  await focus();
+  assert.equal(api.mock.callCount(),1);
+  const [url,options]=api.mock.calls[0].arguments;
+  assert.equal(url,"https://api.x.ai/v1/models");
+  assert.equal(options.method,"GET");
+  assert.equal(options.headers.Authorization,"Bearer "+first);
+  assert.equal(options.credentials,"omit");
+  assert.equal(options.redirect,"error");
+  assert.equal(options.referrerPolicy,"no-referrer");
+  assert.ok(options.signal instanceof AbortSignal);
+  assert.deepEqual(ids(),data.map(row=>row.id).reverse().slice(0,200));
+  enter($,"guideCustomKey",second);
+  assert.deepEqual(ids(),[]);
+  await focus();await focus();
+  assert.equal(api.mock.callCount(),2);
+  assert.deepEqual(ids(),[]);
+  assert.equal($("guideError").textContent,"");
+  enter($,"guideCustomModel","grok-example");
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+  assert.equal(api.mock.calls[2].arguments[0],"https://api.x.ai/v1/chat/completions");
+  const restored=mount();
+  assert.equal(restored("guideProviderSelect").value,"xai");
+  assert.equal(restored("guideCustomKey").value,"");
+  assert.equal(restored("guideCustomModel").value,"grok-example");
+  for (const secret of [first,second]) assert.ok(!JSON.stringify([...saved]).includes(secret));
+});
+
+test("a key entered before the base is bound to its first discovery origin, even if discovery fails",async t=>{
+  const {mount}=setupUi(t);
+  const api=t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:403}));
+  const $=mount();
+  selectChat($,"custom");
+  enter($,"guideCustomKey","sk-ambiguous-fixture");
+  chooseProvider($,"openai");
+  await $("guideCustomModel").onfocus();
+  assert.equal(api.mock.calls[0].arguments[0],"https://api.openai.com/v1/models");
+  assert.equal($("guideError").textContent,"");
+  chooseProvider($,"deepseek");
+  await $("guideCustomModel").onfocus();
+  enter($,"guideCustomModel","deepseek-chat");
+  await sendMessage($);
+  assert.match($("guideError").textContent,/address changed/);
+  assert.equal(api.mock.callCount(),1);
+});
+
+test("a late model list cannot replace Ollama suggestions or send the previous key to localhost",async t=>{
+  const {mount}=setupUi(t);
+  let resolve;
+  const api=t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (url.startsWith("https://api.groq.com/")) return new Promise(done=>{resolve=done;});
+    if (options.method==="GET") return Response.json({data:[{id:"local-model"}]});
+    return completion(JSON.stringify(question));
+  });
+  const $=mount();
+  selectChat($,"custom");
+  enter($,"guideCustomKey","gsk_test-only");
+  const old=$("guideCustomModel").onfocus();
+  chooseProvider($,"ollama");
+  await $("guideCustomModel").onfocus();
+  assert.equal(api.mock.callCount(),1);
+  enter($,"guideCustomKey","");
+  await $("guideCustomModel").onfocus();
+  resolve(Response.json({data:[{id:"stale-id"}]}));
+  await old;
+  assert.deepEqual($("guideModelSuggestions").children.map(o=>o.value),["local-model"]);
+  enter($,"guideCustomModel","local-model");
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+  assert.equal(api.mock.callCount(),3);
+  for (const call of api.mock.calls.slice(1)) {
+    assert.match(call.arguments[0],/^http:\/\/localhost:11434\/v1\//);
+    assert.equal("Authorization" in call.arguments[1].headers,false);
+  }
+});
+
+test("suggestions and restored cards use local Turkish samples even without US catalog links",async t=>{
+  const {mount}=setupUi(t);
+  const car={make:"Fiat",model:"Egea",fit:"Easy to park.",tradeoff:"Try the back seat.",referenceListings:"forged"};
+  const api=t.mock.method(globalThis,"fetch",async url=>{
+    assert.equal(url,"./api/buyer/chat");
+    return Response.json({message:"Start with the Egea.",cars:[car,{...car,model:"Unknown"}]});
+  });
+  const $=mount();
+  await sendMessage($,"Suggest cars for under $20k.");
+  assert.equal($("guideError").textContent,"");
+  for (const view of [$,mount()]) {
+    const cards=view("thread").children.at(-1).children.filter(node=>node.className==="suggestion");
+    assert.equal(cards.length,2);
+    // Upstream adds the US sample-listing link first; the Turkish reference follows it.
+    const notes=card=>card.children.filter(node=>node.className==="guide-note");
+    assert.equal(notes(cards[0])[0].textContent,"Turkish sample listings (synthetic): 12 · 565k–985k TL · ~106k km");
+    assert.match(notes(cards[0])[1].children[1].textContent,/Ekspertize göre/);
+    assert.ok(cards[0].children.some(node=>node.className==="sample-search"));
+    assert.equal(notes(cards[1]).length,0);
+  }
+  assert.equal(api.mock.callCount(),1);
+});
+
+test("interleaved check turns cannot evict the two clarification turns from planning history",async t=>{
+  const {mount,saved}=setupUi(t);
+  const storage="carproof.guide.v1";
+  const check={display:"Check this VIN",evidence:"The evidence was shown.",model:defaultModel,reply:question,clarification:false};
+  const clarifying={display:"Bana araba lazım.",model:defaultModel,reply:question};
+  saved.set(storage,JSON.stringify([clarifying,...Array(7).fill(check),
+    {...clarifying,clarification:true,display:"Evet.",reply:{message:"How many people ride with you?",cars:[]}}]));
+  const api=t.mock.method(globalThis,"fetch",async (_url,{body})=>{
+    const request=JSON.parse(body);
+    assert.equal(request.history.length,12);
+    assert.equal(request.history.filter(turn=>turn.clarification===true).length,2);
+    assert.match(guideMessages(request)[0].content,/Recommend now/);
+    return Response.json({message:"A compact option.",cars:[
+      {make:"Togg",model:"T10X",fit:"Room for your family.",tradeoff:"Check where you can charge."}
+    ]});
+  });
+  const $=mount();
+  $("chatInput").value="4 kişiyiz.";
+  await $("composer").onsubmit({preventDefault(){}});
+  assert.equal(api.mock.callCount(),1);
+  assert.equal($("guideError").textContent,"");
+  assert.match($("thread").children.at(-1).children[1].textContent,/A compact option/);
+});

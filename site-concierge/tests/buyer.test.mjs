@@ -134,6 +134,41 @@ test("a provider failure preserves evidence without switching to a local decisio
   assert.equal(r.chosen,undefined);
 });
 
+test("Seller tools keep malformed responses and echoed usage out of events and receipts",async t=>{
+  const key="abc123";
+  const api=services({branch:"a",mode:"demo",model:defaultModel,key:"Bearer "+key});
+  const logs=[];
+  const check=()=>run("a",{...api,consent:{gallery:true,listingVins:true,model:true},emit:e=>logs.push(e)});
+  const echo=content=>Response.json({model:key,usage:{cost:key,total_tokens:key},choices:[{message:{content}}]});
+  const network=t.mock.method(globalThis,"fetch",async()=>new Response(key));
+  for (const respond of [()=>new Response(key),()=>echo(key),()=>echo(JSON.stringify({action:"stop",reason:"Key="+key})),()=>{throw Error(key);}]) {
+    network.mock.mockImplementation(async()=>respond());
+    const result=await check();
+    assert.equal(result.status,"error");
+    assert.doesNotMatch(JSON.stringify([result,logs]),/abc123|Unexpected token/);
+  }
+  network.mock.mockImplementation(async()=>echo(JSON.stringify({action:"stop",reason:"Done."})));
+  const result=await check();
+  assert.deepEqual(result.decisions[0].decision.usage,{model:defaultModel,cost:null,tokens:null});
+  network.mock.mockImplementation(async()=>echo(JSON.stringify({kind:"badge",badge:"FWD"})));
+  const doc=await api.read("sample");
+  assert.deepEqual(doc.usage,{model:defaultModel,cost:null,tokens:null});
+  assert.ok(!JSON.stringify([result,logs,doc]).includes(key));
+});
+
+test("hosted services in a mixed Seller setup cannot echo the other service key",async t=>{
+  const key="abc123",state={allowed:["stop"]};
+  const decide=services({model:defaultModel,config:{models:true},key}).decide;
+  const read=services({model:defaultModel,config:{vision:true},key}).read;
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json({action:"stop",reason:"Key="+key}));
+  for (const request of [()=>decide(state),()=>read("image")]) {
+    api.mock.mockImplementation(async()=>Response.json({action:"stop",reason:"Key="+key,comment:"Key="+key}));
+    await assert.rejects(request,e=>!e.message.includes(key));
+    api.mock.mockImplementation(async()=>new Response(key));
+    await assert.rejects(request,e=>!e.message.includes(key) && !e.message.includes("Unexpected token"));
+  }
+});
+
 test("sample results cannot be presented as live",async()=>{
   await assert.rejects(run("a",{mode:"live"}),/Unexpected source/);
 });

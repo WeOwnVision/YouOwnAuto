@@ -286,6 +286,19 @@ test("a badge cannot override 4x2 and never triggers another VIN lookup",async()
   assert.equal(result.corrected,undefined);
 });
 
+test("C103 cannot be shortlisted when its badge conflicts with the AWD record",async()=>{
+  const api=services({branch:"b",model:"local",mode:"demo",targetId:"C103",photoKind:"badge_photo"});
+  for (const [label,expected] of [[" fwd ","FWD"],["2WD","2WD"],["AWD","AWD"]]) {
+    const result=await investigate({...api,consent,inspectPhoto:async()=>({type:"badge",label})});
+    const state=result.decisions.find(d=>d.state.stage==="seller").state;
+    assert.equal(result.focus.audit.comparison,"confirmed");
+    assert.equal(result.status==="shortlist",expected==="AWD",label);
+    assert.equal(state.badge,expected);
+    assert.equal(state.allowed.includes("shortlist"),expected==="AWD");
+    if (expected!=="AWD") assert.notEqual(result.chosen?.car.id,"C103");
+  }
+});
+
 test("an image failure cannot silently fall back to the sample VIN",async()=>{
   const api=services({branch:"a",model:"local",mode:"demo",photoKind:"vin_photo"});
   const result=await investigate({...api,consent,inspectPhoto:async()=>{throw Error("Photo reader unavailable");}});

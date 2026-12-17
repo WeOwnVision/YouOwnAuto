@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { splitVin, guideMessages, parseGuide, catalogLink, historyText, askGuide, wantsCars } from "../buyer/advisor.js";
+import { splitVin, guideMessages, parseGuide, catalogLink, historyText, askGuide, wantsCars, conversationReply, guidePlan } from "../buyer/advisor.js";
+import { startBuyerDemo } from "../../tools/serve_buyer.mjs";
+import { SiteServer } from "../../tools/serve_site.mjs";
+import { Server } from "node:http";
 import { chatEvidence } from "../buyer/presentation.js";
 import { checkBuyerPhoto } from "../buyer/vision.js";
 import { sampleBatch } from "../buyer/demo.js";
@@ -21,19 +24,186 @@ test("an ordinary first message needs no vehicle, filters, or evidence",()=>{
   assert.deepEqual(parseGuide('{"message":"Where do you drive most often?"}').cars,[]);
 });
 
-test("ask for named options immediately even without a country or budget",()=>{
+const questions=[
+  {role:"user",content:"I'm looking for a car."},
+  {role:"assistant",content:"What will you use it for?",cars:[]},
+  {role:"user",content:"Getting to work."},
+  {role:"assistant",content:"What's your budget?",cars:[]}
+];
+const required=/cars array must contain specific makes and models/;
+
+test("a vague shopping request or one need opens a short conversation without cards",()=>{
+  for (const message of ["araba bakıyorum","bana bir araç bul","bana araba bul","Find me a car",
+    "I commute in the city","I drive my family around","Park etmekte zorlanıyorum.","AWD is essential."]) {
+    assert.equal(wantsCars(message),false,message);
+    const system=guideMessages({message})[0].content;
+    assert.doesNotMatch(system,required);
+    assert.match(system,/exactly one question/);
+    assert.match(system,/cars: \[\]/);
+  }
+});
+
+test("a model that jumps straight to cards cannot put them in a clarification turn",()=>{
+  const early=conversationReply({message:"Bana bir araç bul"},{...reply,followUp:"Any thoughts?"});
+  assert.deepEqual(early.cars,[]);
+  assert.equal(early.followUp,"");
+  assert.match(early.message,/use the car.*\?$/);
+  assert.equal(early.memory,reply.memory);
+  assert.match(conversationReply({message:"I commute."},reply).message,/budget/);
+  const repeated=conversationReply({message:"My budget is $20k."},{message:"What's your budget?",cars:[]});
+  assert.match(repeated.message,/use the car.*\?$/);
+  assert.equal(conversationReply({message:"Just recommend"},reply),reply);
+  assert.equal(conversationReply({message:"No idea.",history:questions},reply),reply);
+});
+
+test("an explicit recommendation request can skip the questions",()=>{
   for (const message of [
     "Yurtta kalıyorum. Kamp yapıyorum ve okula kolay park etmek istiyorum, sence nsıl araba önerirsin",
     "Ne önerirsin?", "What car should I buy?", "Suggest cars and explain why",
-    "Please recommend an SUV that fits a tiny garage."
+    "Please recommend an SUV that fits a tiny garage.", "Recommend now", "Just recommend", "Suggest now!",
+    "Şimdi öner", "Sadece öner.", "Soru sorma", "Suggest two cars for my needs and explain why each one fits."
   ]) {
     assert.ok(wantsCars(message),message);
-    assert.match(guideMessages({message})[0].content,/cars array must contain specific makes and models/);
+    assert.match(guideMessages({message})[0].content,required);
   }
   for (const message of ["Hey","What does AWD mean?", "Where do I find the VIN on my car?",
     "Which car is in this VIN photo?", "Don't recommend a car yet", "Araç önerme, VIN nedir?"]) {
     assert.equal(wantsCars(message),false,message);
   }
+});
+
+test("usage plus a constraint is enough, including needs supplied across turns",()=>{
+  for (const message of ["City commute, under $20,000.","Şehir içinde kullanacağım, 4 kişiyiz.",
+    "Her gün işe gidiyorum. AWD şart.", "Family trips with two kids", "Kamp yapıyorum, bütçem 900 bin TL."]) {
+    assert.equal(wantsCars(message),true,message);
+    assert.match(guideMessages({message})[0].content,required);
+  }
+  const history=[{role:"user",content:"I commute to work."},{role:"assistant",content:"Is AWD essential?",hasCars:false}];
+  assert.doesNotMatch(guideMessages({history,message:"No idea."})[0].content,required);
+  assert.match(guideMessages({history,message:"My budget is $15k."})[0].content,required);
+  assert.match(guideMessages({message:"I commute.",preferences:{requireAwd:true}})[0].content,required);
+});
+
+test("years, mileage, optional AWD and Turkish ise do not supply a second buying need",()=>{
+  for (const message of ["Şehir içi, 2019 model bakıyorum", "I commute, looking for a 2019 car.",
+    "City commute, under 90,000 miles", "Şehir içi, en fazla 80 bin km", "I commute, under 30 minutes.",
+    "Bütçe ise 900 bin TL", "I commute. I don't need AWD.", "Şehir içi, AWD şart değil.", "Şehir içi, AWD şart mı?",
+    "I need a car for a family of four."]) {
+    assert.equal(guidePlan({message}),"clarify",message);
+  }
+  for (const message of ["İşe gidiyorum, bütçe 900 bin TL.", "Şehir içi, 900 bin TL.",
+    "I need a car for my commute, budget $20k", "Şehir içinde kullanacağım, dört kişiyiz."]) {
+    assert.equal(guidePlan({message}),"recommend",message);
+  }
+  const history=[{role:"user",content:"I commute to work."},
+    {role:"assistant",content:"What's your budget?",clarification:true}];
+  assert.equal(guidePlan({message:"20k",history}),"recommend");
+  assert.equal(guidePlan({message:"2019",history}),"clarify");
+});
+
+test("direct questions and VIN tool recommendations keep their scope",()=>{
+  for (const message of ["Can you recommend a VIN checker for my car?", "Which car should I check for recalls?",
+    "What is AWD?", "What's a good car wax?", "Who won the World Cup?", "Öneri istemiyorum."]) {
+    assert.equal(guidePlan({message,history:questions}),"answer",message);
+  }
+  for (const message of ["What's a good car for my commute?", "Hangi arabayı almalıyım?", "Hangisini önerirsin?", "Just recommend"]) {
+    assert.equal(guidePlan({message}),"recommend",message);
+  }
+  assert.equal(guidePlan({message:"Recommend two cars after the VIN check.",evidence:"AWD badge."}),"recommend");
+  const result=conversationReply({message:"",evidence:"A badge alone cannot confirm AWD."},reply);
+  assert.deepEqual(result.cars,[]);
+  assert.equal(result.message,"A badge alone cannot confirm AWD.");
+  const noEvidence=conversationReply({message:"What is a VIN?"},reply);
+  assert.deepEqual(noEvidence.cars,[]);
+  assert.doesNotMatch(noEvidence.message,/compact car/);
+});
+
+test("clarifications survive incomplete or repeated model responses in a three-turn conversation",async t=>{
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (_url,{body})=>{
+    calls.push(JSON.parse(body));
+    return Response.json([
+      {message:"Got it.",cars:[],memory:"Limited parking.",preferences:{maxUsd:20000,requireAwd:false}},
+      {message:"Got it. What would you use the car for most days?",cars:[]},
+      {...reply,message:"Which would you choose?",followUp:"Where do you live?"}
+    ][calls.length-1]);
+  });
+  const history=[];
+  const send=async message=>{
+    const result=await askGuide({message,history},{chat:true});
+    history.push({role:"user",content:message},
+      {role:"assistant",content:historyText(result),clarification:!result.cars.length,hasCars:!!result.cars.length});
+    return result;
+  };
+  const first=await send("Bana araba lazım.");
+  assert.match(first.message,/use the car.*\?$/);
+  assert.equal(first.preferences.maxUsd,20000);
+  assert.equal(first.memory,"Limited parking.");
+  const second=await send("Evet.");
+  assert.match(second.message,/budget.*\?$/);
+  const third=await send("4 kişiyiz.");
+  assert.equal(third.cars.length,1);
+  assert.match(third.message,/Corolla/);
+  assert.doesNotMatch(historyText(third),/\?/);
+  assert.equal(calls.length,3);
+  assert.equal(guidePlan({message:"Evet",history}),"continue");
+});
+
+test("only shopping clarifications count even with old VIN replies and question-like answers",()=>{
+  const history=[
+    ...questions.slice(0,2),
+    {role:"user",content:"Look at the attachment.",check:true},
+    {role:"assistant",content:"Do you have a sharper photo?"},
+    {role:"user",content:"What is AWD?"},
+    {role:"assistant",content:"Want more detail?",clarification:false}
+  ];
+  assert.equal(guidePlan({message:"Evet.",history}),"clarify");
+  history.push({role:"user",content:"Evet."},
+    {role:"assistant",content:"Tell me your budget.",clarification:true});
+  assert.equal(guidePlan({message:"4 kişiyiz.",history}),"recommend");
+});
+
+test("omitted fields preserve prior buyer notes and preferences even after an early card is removed",async t=>{
+  const preferences={maxUsd:18000,requireAwd:true};
+  const memory="Short driveway and winter trips.";
+  t.mock.method(globalThis,"fetch",async()=>Response.json({choices:[{message:{content:JSON.stringify({
+    message:"Consider this compact.",cars:[car],preferences:{requireAwd:false}
+  })}}]}));
+  const result=await askGuide({message:"Bana araba lazım.",preferences,memory},null,"fixture-key");
+  assert.equal(result.memory,memory);
+  assert.deepEqual(result.preferences,{maxUsd:18000,requireAwd:false});
+  assert.deepEqual(result.cars,[]);
+});
+
+test("only assistant questions without cards count toward the two-turn limit",()=>{
+  const message="Not sure yet.";
+  assert.equal(wantsCars(message,questions),true);
+  assert.match(guideMessages({history:questions,message})[0].content,required);
+  const one=questions.slice(0,2);
+  for (const extra of [{role:"assistant",content:"Got it."},{role:"user",content:"Why?"},
+    {role:"assistant",content:"What else?",cars:[car]},{role:"assistant",content:"Any thoughts?",hasCars:true}]) {
+    const history=[...one,extra];
+    assert.equal(wantsCars(message,history),false);
+    assert.doesNotMatch(guideMessages({history,message})[0].content,required);
+  }
+  for (const input of [{message:"",evidence:"Sample only. AWD badge."},{message:"What is a VIN?"},
+    {message:"Check this",evidence:"AWD badge"},{message:"Don't recommend anything yet."}]) {
+    assert.doesNotMatch(guideMessages({...input,history:questions})[0].content,required);
+  }
+});
+
+test("a conversational turn accepts empty cars without retrying",async t=>{
+  const response={message:"Let's narrow it down. How do you use your car most days?",cars:[]};
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json(response));
+  assert.deepEqual(await askGuide({message:"Bana araba bul"},{chat:true}),response);
+  assert.equal(api.mock.callCount(),1);
+});
+
+test("the question limit also enforces one and only one shortlist retry",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json({message:"Anything else?",cars:[]}));
+  await assert.rejects(askGuide({history:questions,message:"Not sure."},{chat:true}),/specific car/);
+  assert.equal(api.mock.callCount(),2);
+  assert.equal(JSON.parse(api.mock.calls[1].arguments[1].body).retryShortlist,true);
 });
 
 test("a question-only recommendation is repaired once on the chosen model, preserving the buyer's needs",async t=>{
@@ -76,6 +246,54 @@ test("pasted VINs go to the check flow and never into model history",()=>{
   const messages=guideMessages({message:text,history:[{role:"user",content:vin}],context:vin,memory:vin,evidence:vin});
   assert.ok(!JSON.stringify(messages).toUpperCase().includes(vin));
   assert.equal(parseGuide(JSON.stringify({message:text,memory:vin})).memory,"[VIN]");
+});
+
+test("underscores separate VINs in labels and filenames without matching longer identifiers",()=>{
+  for (const message of ["VIN_"+vin,vin+"_photo.jpg","VIN_"+vin+"_image"]) {
+    assert.deepEqual(splitVin(message),{vin,text:message.replace(vin,"[VIN]")});
+    assert.ok(!JSON.stringify(guideMessages({message,history:[{role:"user",content:message}]})).includes(vin));
+    assert.ok(!parseGuide(JSON.stringify({message})).message.includes(vin));
+  }
+  assert.equal(splitVin("X"+vin+"1").vin,undefined);
+});
+
+test("recommend now requests keep cards on the first turn and after two questions",()=>{
+  for (const message of ["Can you recommend now?", "I commute, recommend now.", "Can you just recommend?",
+    "Öner artık", "Şehirde kullanacağım, öner artık!", "Just recommend","Recommend now",
+    "I commute so recommend now", "I commute, so just recommend."]) {
+    for (const history of [[],questions]) {
+      assert.equal(guidePlan({message,history}),"recommend",message);
+      assert.deepEqual(conversationReply({message,history},reply).cars,[car]);
+    }
+  }
+  assert.equal(guidePlan({message:"Don't recommend now."}),"answer");
+});
+
+test("requests for seats, insurance, VIN tools, tires and accessories do not recommend cars",()=>{
+  for (const message of ["Can you recommend a car seat?", "What car insurance do you recommend?",
+    "Can you recommend a car VIN decoder?", "Recommend a car VIN tool", "Recommend tires for my car",
+    "Suggest car accessories", "Recommend winter tyres", "Araba için lastik öner", "Araç sigortası önerir misin?",
+    "I need car seat recommendations", "Any recommendations for insurance", "Can you recommend a VIN tool for a car with a salvage title?"]) {
+    for (const history of [[],questions]) {
+      assert.equal(guidePlan({message,history}),"answer",message);
+      assert.deepEqual(conversationReply({message,history},reply).cars,[]);
+    }
+  }
+  for (const message of ["Recommend a car that fits two car seats", "Suggest an SUV with cheap insurance",
+    "Recommend two cars after the VIN check."]) assert.equal(guidePlan({message}),"recommend",message);
+});
+
+test("running costs, payments and mpg are not purchase budgets",()=>{
+  for (const message of [
+    "I commute for two hours, I spend $50 on fuel.", "I commute. Under 30 mpg", "City driving, under 30mpg",
+    "I commute, fuel budget $80", "I commute, spend $500 per year on maintenance.",
+    "City driving, maintenance under 500", "I commute, $350 monthly payment", "City driving, monthly installments of $400",
+    "I commute on $300/month", "Şehir içi, yakıta 3008 TL harcıyorum.", "İşe gidiyorum, bakım için 5000 TL",
+    "Her gün işe gidiyorum, 5000 TL taksit", "Şehir içi, aylık taksitim en fazla 10 bin TL"
+  ]) assert.equal(guidePlan({message}),"clarify",message);
+  for (const message of ["City commute, under $20,000, fuel costs $50", "I commute. $50 on fuel. Budget $15k.",
+    "I commute, $50 for gas and $18000 for the car", "Şehir içi, yakıta 3000 TL, bütçem 900 bin TL",
+    "I commute, need 30 mpg and can spend 20000"]) assert.equal(guidePlan({message}),"recommend",message);
 });
 
 test("follow-ups include needs, the current model and previous tradeoffs",()=>{
@@ -175,7 +393,7 @@ test("hosted chat never sends a browser key, standalone chat uses the Qwen model
     calls.push({url,...options,body:JSON.parse(options.body)});
     return Response.json(url.startsWith("./")?reply:{choices:[{message:{content:JSON.stringify(reply)}}]});
   });
-  const input={message:"I am new to cars."};
+  const input={message:"Recommend a car for a beginner."};
   assert.deepEqual(await askGuide(input,{chat:true},"fake-key"),reply);
   assert.equal(calls[0].url,"./api/buyer/chat");
   assert.ok(!JSON.stringify(calls[0]).includes("fake-key"));
@@ -185,6 +403,60 @@ test("hosted chat never sends a browser key, standalone chat uses the Qwen model
   assert.equal(calls[1].body.model,"qwen/qwen3.8-flash");
   assert.equal(calls[1].headers.Authorization,"Bearer fake-key");
   assert.equal(calls.length,2);
+});
+
+test("the hosted route accepts planner metadata and repairs a shortlist without receiving provider settings",async t=>{
+  const hosted=[],requests=[];
+  let research;
+  t.mock.method(SiteServer.prototype,"start",async function(){
+    if (this.constructor!==SiteServer) research=this;
+  });
+  t.mock.method(Server.prototype,"listen",function(){
+    queueMicrotask(()=>this.emit("listening"));
+    return this;
+  });
+  const stop=await startBuyerDemo({advise:async (messages,model,maxTokens)=>{
+    hosted.push({messages,model,maxTokens});
+    return JSON.stringify(hosted.length===1?{message:"Where are you shopping?"}:{message:reply.message,cars:reply.cars});
+  }});
+  t.after(stop);
+  t.mock.method(globalThis,"fetch",async (url,{headers,body})=>{
+    assert.equal(url,"./api/buyer/chat");
+    assert.equal(headers.Authorization,undefined);
+    requests.push(JSON.parse(body));
+    const req={url:"/api/buyer/chat",method:"POST",headers:{host:"127.0.0.1:8080","content-type":headers["Content-Type"]},
+      async *[Symbol.asyncIterator](){yield Buffer.from(body);}};
+    let status,content;
+    await research.answer(req,{writeHead:code=>{status=code;},end:value=>{content=value;}});
+    return new Response(content,{status});
+  });
+  const memory="Small garage.";
+  const preferences={maxUsd:18000,requireAwd:false};
+  const provider={baseUrl:"https://provider.example/v1",model:"keyless-fixture"};
+  const request={model:defaultModel,message:"Not sure.",history:questions.map(({cars,...turn})=>
+    cars?{...turn,hasCars:false,clarification:true,baseUrl:provider.baseUrl}:turn),
+    memory,preferences,custom:provider,apiKey:"secret-fixture"};
+  const result=await askGuide(request,{chat:true},"secret-fixture");
+  assert.equal(result.cars.length,1);
+  assert.equal(result.memory,memory);
+  assert.deepEqual(result.preferences,preferences);
+  assert.equal(hosted.length,2);
+  assert.match(hosted[0].messages[0].content,required);
+  assert.match(hosted[1].messages[0].content,/previous response had no usable cards/);
+  assert.deepEqual(hosted.map(call=>[call.model,call.maxTokens]),[[defaultModel,850],[defaultModel,850]]);
+  assert.deepEqual(requests[1],{...requests[0],retryShortlist:true});
+  assert.ok(JSON.stringify(requests[0]).includes('"clarification":true'));
+  assert.doesNotMatch(JSON.stringify(requests),/provider\.example|secret-fixture|keyless-fixture/);
+
+  // Submit a forged field directly to the mocked route, bypassing askGuide's client filtering.
+  const input={model:defaultModel,message:"Fiat Egea, 900 bin TL"};
+  const response=await fetch("./api/buyer/chat",{headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({...input,referenceListings:["forged price"]})});
+  assert.equal(response.status,200);
+  const prompt=hosted.at(-1).messages;
+  assert.deepEqual(prompt,guideMessages(input));
+  assert.match(JSON.parse(prompt.at(-1).content).referenceListings[0],/Fiat Egea .*565k–985k TL/);
+  assert.doesNotMatch(JSON.stringify(prompt),/forged price/);
 });
 
 test("model switching sends the same chat history through each path and rejects unknown ids",async t=>{

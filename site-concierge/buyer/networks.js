@@ -2,6 +2,7 @@ import { Engine } from "../runtime/engine.js";
 import { ORIGINS } from "../lib/origins.config.js";
 import { compareAwd,vinOf } from "../lib/vin-evidence.js";
 import { askGuide,catalogLink } from "./advisor.js";
+import { checkResponse } from "./model-response.js";
 
 const main="carproof_concierge", peer="carproof_audit_node";
 const base=new URL("../",import.meta.url).href;
@@ -115,14 +116,14 @@ async function sampleListings(read,car,preferences) {
   }
 }
 
-export async function guideTurn(input,config,key,record) {
+export async function guideTurn(input,config,key,record,usedKeys=[]) {
   let reply;
   const turn=await runNetwork({question:input.message || "Explain the attached vehicle check.",record,
     answer:async read=>{
       const state=await read("website_get_site_state");
       const selected=state.shownOnPage?.kind==="model"?state.shownOnPage.vehicle:null;
       const context=input.context || (selected?[selected.year,selected.make,selected.model].filter(Boolean).join(" "):"");
-      reply=await askGuide({...input,context,catalog:state.modelCatalog?.date},config,key);
+      reply=checkResponse(await askGuide({...input,context,catalog:state.modelCatalog?.date},config,key),usedKeys);
       for (const car of reply.cars) {
         car.catalogMatch=false;
         // The catalog name behind the chat model's wording ("Mustang GT" is the Mustang).
@@ -136,7 +137,7 @@ export async function guideTurn(input,config,key,record) {
       return reply.message;
     }});
   if (!reply || !turn.text) throw Error("No response from YourOwnAuto Guide.");
-  return {...reply,message:turn.text};
+  return checkResponse({...reply,message:turn.text},usedKeys);
 }
 
 // Called only after the exact lookup shown to the user was approved.

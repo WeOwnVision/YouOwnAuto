@@ -1,6 +1,7 @@
 import { auditSession, targets, supported, verifyReport, vinOf,compareAwd } from "../lib/vin-evidence.js";
 import { connect } from "./peer.js";
 import { budget as demoBudget,models } from "./policy.js";
+import { badgeLabel } from "./vision.js";
 
 export function matchesNeeds(audit,claim,requireAwd) {
   if (requireAwd) return supported(audit);
@@ -105,7 +106,10 @@ export async function investigate({
   if (targetId && !focus) throw Error("The selected listing is unavailable or outside the search criteria.");
   log("coverage",{summary,focus,rows,excluded});
   const qualifies=(row,car=focus?.car)=>matchesNeeds(row,car?.claimed?.drivetrain,requireAwd);
-  const options = row => qualifies(row) ? ["shortlist","review"] : ["alternatives","review"];
+  // Badge evidence belongs to the selected car, never to an alternative.
+  const canShortlist=row=>qualifies(row) && documents.every(({doc})=>
+    doc.type!=="badge" || matchesNeeds(row,badgeLabel(doc.label),false));
+  const options = row => canShortlist(row) ? ["shortlist","review"] : ["alternatives","review"];
   const initial = record(focus?.audit);
   // At a contradiction, first give the dealer a chance to resolve the identity.
   // The agent chooses the evidence. A stop is available at every stage.
@@ -135,13 +139,14 @@ export async function investigate({
     const canVerify = changed && batches<maxBatches;
     log("document",{doc,changed,canVerify});
     const same=vin===focus.car.vin;
-    const next = canVerify ? ["verify","alternatives"] : (same || doc.type==="badge") && qualifies(focus.audit)
+    const next = canVerify ? ["verify","alternatives"] : (same || doc.type==="badge") && canShortlist(focus.audit)
       ? ["shortlist","review"] : ["alternatives","review"];
     if (!photoKind && documents.length < 2) {
       const other = requested==="vin_photo" ? "build_sheet" : "vin_photo";
       if (doc.type!==other) next.push(other);
     }
-    action = await ask("seller",next,{current:initial,requested:documents.map(d=>d.requested),received:doc.type,newVin:changed,sameVin:same});
+    const badge=doc.type==="badge"?badgeLabel(doc.label):undefined;
+    action = await ask("seller",next,{current:initial,requested:documents.map(d=>d.requested),received:doc.type,badge,newVin:changed,sameVin:same});
     if (action==="verify") {
       const approved = (await approveNew(vin,focus.car.vin))===true;
       log("permission",{approved,vin});
@@ -158,7 +163,7 @@ export async function investigate({
   }
   if (action==="shortlist") {
     const pick = corrected || focus;
-    if (!qualifies(pick?.audit)) throw Error("Insufficient vehicle evidence.");
+    if (!canShortlist(pick?.audit)) throw Error("Insufficient vehicle evidence.");
     chosen = pick;
     return finish("shortlist");
   }

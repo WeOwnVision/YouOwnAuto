@@ -3,6 +3,8 @@ import { carById, gallery, generatedVin, sampleBatch } from "./demo.js";
 import { defaultModel,localDecision } from "./policy.js";
 import { decideWithKey } from "./agent.js";
 import { readWithKey } from "./vision.js";
+import { checkResponse,modelUsage } from "./model-response.js";
+import { normalizeKey } from "./providers.js";
 
 // Only the configured audit site receives VINs. Each batch uses a fresh request ID.
 export async function sendLive(vins,signal,record) {
@@ -24,22 +26,30 @@ export async function localConfig() {
 }
 
 export function services({config,branch,model,key,mode,url,targetId,photoKind,resolvePhoto,vehicle}) {
+  async function hostedResult(response,fallback) {
+    let data;
+    try {
+      data=checkResponse(await response.json(),[normalizeKey(key)]);
+    } catch {
+      throw Error(fallback);
+    }
+    if (!response.ok) throw Error(data?.error || fallback);
+    if (data?.usage) data.usage=modelUsage(model,{cost:data.usage.cost,total_tokens:data.usage.tokens});
+    return data;
+  }
   async function read(image) {
     if (model!==defaultModel) throw Error("Select Qwen 3.8 Flash to read a photo.");
     if (!config?.vision) return readWithKey(image,key);
     const r=await fetch("./api/buyer/photo",{method:"POST",redirect:"error",signal:AbortSignal.timeout(110000),
       headers:{"Content-Type":"application/json"},body:JSON.stringify({image})});
-    const data=await r.json();
-    if (!r.ok) throw Error(data.error || "Photo service unavailable.");
-    return data;
+    return hostedResult(r,"Photo service unavailable.");
   }
   const decide = model==="local" ? localDecision : !config?.models
     ? state=>decideWithKey(model,state,key)
     : async state=>{
       const r=await fetch("./api/buyer/decision",{method:"POST",redirect:"error",
         headers:{"Content-Type":"application/json"},body:JSON.stringify({model,state})});
-      if (!r.ok) throw Error((await r.json()).error || "Model service unavailable.");
-      return r.json();
+      return hostedResult(r,"Model service unavailable.");
     };
   const bundled=!url && !config?.dealer;
   const fetchPeer=bundled ? async (address,options={})=>{

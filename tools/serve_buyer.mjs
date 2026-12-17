@@ -52,7 +52,7 @@ export async function startBuyerDemo({decide,readPhoto,advise,onClose}={}) {
         if (busy.has(model)) return json(res,429,{error:"This model is busy. Please try again shortly."});
         busy.add(model);
         try {
-          if (chat) return json(res,200,parseGuide(await advise(messages,model,guideTokenLimit(model))));
+          if (chat) return json(res,200,parseGuide(await advise(messages,model,guideTokenLimit(model)),data));
           return json(res,200,photo?await readPhoto(image):await decide(model,state));
         } finally { busy.delete(model); }
       } catch (e) {

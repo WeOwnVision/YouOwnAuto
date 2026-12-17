@@ -9,7 +9,7 @@ import { auditPeerAvailable, auditNotConfigured } from "./networks.js";
 import { ORIGINS } from "../lib/origins.config.js";
 import { activity, previews, sellerReply, personalDecision } from "./presentation.js";
 import { mountBuyer } from "./picker.js";
-import { setupGuide } from "./guide.js";
+import { finishGuideSignIn,setupGuide } from "./guide.js";
 
 const root=mountBuyer(document.getElementById("buyer-dock"));
 const $=id=>root.getElementById(id);
@@ -66,8 +66,9 @@ const drive=a=>a?.drive?.split("/")[0] || "—";
 let checkedMode;
 const source=()=>checkedMode==="live"?"NHTSA vPIC":"Sample data";
 let result,filter,calls,cost;
-const config=await localConfig();
-guide=setupGuide($,config,openPanel);
+// Restore the model page's original query before its module reads the URL.
+const [signIn,config]=await Promise.all([finishGuideSignIn(),localConfig()]);
+guide=setupGuide($,config,openPanel,signIn);
 if (location.hash==="#buyer-check" || location.hash==="#car-guide") {
   guide.open();
   history.replaceState(history.state,"",location.pathname+location.search);
@@ -106,7 +107,9 @@ function updateOptions() {
   $("custom").hidden=!custom;
   $("url").disabled=$("dealerId").disabled=!custom;
   $("url").required=custom;
-  $("auth").hidden=model==="local" || !!config?.models;
+  const needsDecisionKey=!mine && model!=="local" && !config?.models;
+  const needsPhotoKey=vision && !config?.vision;
+  $("auth").hidden=!needsDecisionKey && !needsPhotoKey;
   $("key").required=!$("auth").hidden;
   if ($("auth").hidden) $("key").value="";
   const sharing=vision?"OpenRouter receives "+(mine && photos.images.length===2?"both photos":"the photo")+", including any visible VIN, for Qwen analysis. Charges may apply."

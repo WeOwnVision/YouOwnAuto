@@ -93,7 +93,8 @@ test("declining a VIN allows normal recommendations without contacting the partn
   const result=await checkBuyerPhoto({mode:"live",consent:true,listingVin:vin,reviewVin:async()=>null,
     send:vins=>approvedAudit({vins,record})});
   assert.equal(result.approved,false);
-  const reply=await guideTurn({message:"Something easy to park.",preferences:{maxUsd:18000,requireAwd:false}},{chat:true},"",record);
+  // Under the short-chat rule a single need gets a question first, so this asks for cards outright.
+  const reply=await guideTurn({message:"Recommend a car that's easy to park.",preferences:{maxUsd:18000,requireAwd:false}},{chat:true},"",record);
   assert.ok(reply.cars[0].catalogMatch);
   assert.ok(!files.some(url=>url.startsWith(partner)));
   assert.equal(calls.length,0);
@@ -110,11 +111,19 @@ test("a trim or year in the chat model's wording still gets the catalog check an
   const {record,trace,listingArgs}=setup(t);
   chatCars=[{...corolla,model:"Corolla Hybrid LE",year:1983}];
   t.after(()=>{chatCars=[corolla];});
-  const reply=await guideTurn({message:"Something easy to park."},{chat:true},"",record);
+  const reply=await guideTurn({message:"Recommend a car that's easy to park."},{chat:true},"",record);
   assert.equal(reply.cars[0].catalogMatch,true);
   assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models","website_search_listings"]);
   // The listing search uses the catalog name and drops a year the model was never sold in.
   assert.deepEqual(listingArgs,[{make:"Toyota",model:"Corolla",maxDamage:"minor",sort:"recommended",limit:3}]);
+});
+
+test("an early model-generated card does not trigger a catalog tool or enter the runtime answer",async t=>{
+  const {record,trace}=setup(t);
+  const reply=await guideTurn({message:"Bana araba lazım."},{chat:true},"",record);
+  assert.deepEqual(reply.cars,[]);
+  assert.match(reply.message,/\?$/);
+  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state"]);
 });
 
 for (const file of ["carproof_concierge.network.json","carproof_audit_node.network.json"]) {
