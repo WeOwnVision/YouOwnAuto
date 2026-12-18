@@ -36,6 +36,20 @@ export function enginesFor(make, model, year) {
   return rows.map((row, i) => decode(row, i, rows.length));
 }
 
+const fold = text => String(text ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+let keys;
+
+/**
+ * Combined mpg of a model year from EPA's lab tests, lowest and highest engine: the reserve for when
+ * fueleconomy.gov has no answer. Takes "HONDA" or "Honda". Null for electric cars and untested models.
+ */
+export function estimatedMpg(make, model, year) {
+  keys ??= new Map(Object.keys(ENGINES).map(k => [k.split("|").map(fold).join("|"), k]));
+  const key = keys.get(fold(make) + "|" + fold(model));
+  const list = key ? enginesFor(...key.split("|"), Number(year)).map(e => e.mpg?.combined).filter(x => x > 0) : [];
+  return list.length ? { min: Math.min(...list), max: Math.max(...list) } : null;
+}
+
 /** One engine of the list; common (lower-power) engines and non-hybrids come up more often. */
 export function pickEngine(list, u) {
   if (!list.length) return null;

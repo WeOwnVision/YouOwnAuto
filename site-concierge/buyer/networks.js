@@ -1,8 +1,9 @@
 import { Engine } from "../runtime/engine.js";
 import { ORIGINS } from "../lib/origins.config.js";
 import { compareAwd,vinOf } from "../lib/vin-evidence.js";
-import { askGuide,catalogLink } from "./advisor.js";
+import { askGuide,catalogLink,guidePlan,shoppingNeeds } from "./advisor.js";
 import { checkResponse } from "./model-response.js";
+import { modelQuestion,readRecords } from "./model-records.js";
 
 const main="carproof_concierge", peer="carproof_audit_node";
 const base=new URL("../",import.meta.url).href;
@@ -95,35 +96,69 @@ async function runNetwork({question,answer,audit,signal,record=()=>{}}) {
 // Up to three synthetic sample listings of a suggested model: no or minor damage, newest and least driven first,
 // inside the buyer's stated budget and AWD need. The code picks this read, not the model, so it
 // adds no model call. A failed read leaves the card without listings instead of failing the reply.
-async function sampleListings(read,car,preferences) {
+async function sampleListings(read,car,preferences,needs) {
   const args={make:car.make,model:car.model,maxDamage:"minor",sort:"recommended",limit:3};
   if (Number.isInteger(car.year) && car.year>=2000 && car.year<=2026) Object.assign(args,{minYear:car.year,maxYear:car.year});
-  if (preferences?.maxUsd) args.maxPrice=preferences.maxUsd;
-  if (preferences?.requireAwd) args.drivetrain="AWD";
+  // The needs the models were searched with come first, so the car stays the one the chat model saw.
+  const maxPrice=needs?.maxPrice || preferences?.maxUsd;
+  if (maxPrice) args.maxPrice=maxPrice;
+  if (needs?.drivetrain || preferences?.requireAwd) args.drivetrain=needs?.drivetrain || "AWD";
+  if (needs?.fuel) args.fuel=needs.fuel;
   try {
     const found=await read("website_search_listings",args);
     if (!found?.ok) return null;
-    const results=(found.results || []).map(({id,year,price,mileage,city,claimedDrivetrain,engine,mpg,damage,url})=>
-      ({id,year,price,mileage,city,claimedDrivetrain,engine,mpg,damage,url}));
+    const short=({id,year,price,mileage,city,claimedDrivetrain,engine,mpg,damage,url})=>
+      ({id,year,price,mileage,city,claimedDrivetrain,engine,mpg,damage,url});
+    const results=(found.results || []).map(short);
+    // The one car to look at first, chosen by the search from the listings' facts.
+    const {nhtsa,insteadOf}=found.pick || {};
+    const pick=found.pick && {...short(found.pick),reasons:found.pick.reasons,...(nhtsa?{nhtsa}:{}),
+      ...(insteadOf?{insteadOf:{...short(insteadOf),compared:insteadOf.compared}}:{})};
     // The same needs as filters of the Listings page, for its "See all" link.
     const filters={make:car.make,model:car.model,damage:"mild"};
     if (args.maxPrice) filters.price=String(args.maxPrice);
     if (args.drivetrain) filters.drive=args.drivetrain;
     if (args.minYear) filters.year=String(args.minYear);
-    return {total:found.total,results,filters};
+    if (args.fuel) filters.fuel=args.fuel;
+    return {total:found.total,results,filters,...(pick?{pick}:{})};
   } catch {
     return null;
   }
 }
 
-export async function guideTurn(input,config,key,record,usedKeys=[]) {
+const named=(a,b)=>String(a).toLowerCase().replace(/[^a-z0-9]/g,"")===String(b).toLowerCase().replace(/[^a-z0-9]/g,"");
+
+// The live NHTSA and EPA record of the chosen cars, read before the answer is shown. A single car is
+// read next to the other model year it was weighed against, so this is always a comparison.
+async function checkPicks(read,cars,reading) {
+  const items=cars.filter(c=>c.listings?.pick).map(c=>({make:c.listings.filters.make,model:c.listings.filters.model,year:c.listings.pick.year}));
+  if (!items.length) return null;
+  const other=cars.find(c=>c.listings?.pick)?.listings.pick.insteadOf?.year;
+  if (items.length===1 && other) items.push({...items[0],year:other});
+  reading(items);
+  const records=await readRecords(read,items,15000);
+  reading(null);
+  return records.some(r=>r.source!=="none")?records:null;
+}
+
+// Every recommendation runs the same reads, whatever the chat model does: match_models before it
+// answers, search_listings for the car of each model it chose, compare_models on those cars.
+// input.shown: the cars of the last answer. reading(): called when the turn waits for NHTSA.
+export async function guideTurn({shown,...input},config,key,record,usedKeys=[],reading=()=>{}) {
   let reply;
   const turn=await runNetwork({question:input.message || "Explain the attached vehicle check.",record,
     answer:async read=>{
       const state=await read("website_get_site_state");
       const selected=state.shownOnPage?.kind==="model"?state.shownOnPage.vehicle:null;
       const context=input.context || (selected?[selected.year,selected.make,selected.model].filter(Boolean).join(" "):"");
-      reply=checkResponse(await askGuide({...input,context,catalog:state.modelCatalog?.date},config,key),usedKeys);
+      const asked=input.evidence?null:modelQuestion({message:input.message,shown,context});
+      if (asked) reading(asked);
+      const records=asked?await readRecords(read,asked):null;
+      if (records) reading(null);
+      const needs=["recommend","continue"].includes(guidePlan({...input,records}))?shoppingNeeds(input):null;
+      const search=needs?await read("website_match_models",{...needs,limit:12}).then(r=>r?.ok?{needs,models:r.models}:null).catch(()=>null):null;
+      reply=checkResponse(await askGuide({...input,context,catalog:state.modelCatalog?.date,...(records?{records}:{}),...(search?{search}:{})},config,key),usedKeys);
+      if (records) reply.records=records;
       for (const car of reply.cars) {
         car.catalogMatch=false;
         // The catalog name behind the chat model's wording ("Mustang GT" is the Mustang).
@@ -132,8 +167,15 @@ export async function guideTurn(input,config,key,record,usedKeys=[]) {
         const rows=await read("website_search_models",{make:info.make,query:info.model,...(info.year?{year:info.year}:{})});
         const normalize=s=>s.toLowerCase().replace(/[\s-]/g,"");
         car.catalogMatch=!!rows.ok && rows.models.some(row=>normalize(row.model)===normalize(info.model));
-        if (car.catalogMatch) car.listings=await sampleListings(read,{...car,make:info.make,model:info.model,year:info.year},reply.preferences || input.preferences);
+        if (!car.catalogMatch) continue;
+        // A year only narrows the search when the buyer named it; otherwise the best car of any year is chosen.
+        const shortlisted=search?.models.some(m=>named(m.make,info.make) && named(m.model,info.model));
+        const year=shortlisted && !input.message.includes(String(info.year))?null:info.year;
+        car.listings=await sampleListings(read,{...car,make:info.make,model:info.model,year},reply.preferences || input.preferences,needs);
+        if (shortlisted && car.listings?.pick) car.year=car.listings.pick.year;
       }
+      const checked=records?null:await checkPicks(read,reply.cars,reading);
+      if (checked) reply.records=checked;
       return reply.message;
     }});
   if (!reply || !turn.text) throw Error("No response from YourOwnAuto Guide.");

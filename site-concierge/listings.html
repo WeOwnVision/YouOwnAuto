@@ -5,7 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sample listings — YourOwnAuto</title>
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./hero.css" />
   <link rel="stylesheet" href="./listings.css" />
+  <link rel="preload" as="image" type="image/webp" href="./assets/suv.webp" fetchpriority="high" />
+  <link rel="modulepreload" href="./hero.js" />
+  <link rel="modulepreload" href="./data/brands.js" />
+  <script type="module" src="./buyer/page.js"></script>
+  <script type="module" src="./script.js"></script>
+  <script type="module" src="./site.js"></script>
   <script type="module" src="./listings.js"></script>
 </head>
 <body class="listings-page">
@@ -21,15 +28,63 @@
   </header>
   <div class="shell">
     <div class="shell-main">
+    <header id="hero" class="hero hero-showcase" data-segment="suv" data-showcase="listings">
+      <div class="hero-backdrop" aria-hidden="true">
+        <div class="hero-grid"></div>
+        <div class="hero-light"></div>
+      </div>
+      <div class="hero-intro">
+      <div class="container hero-top">
+        <div>
+          <p class="eyebrow">Open Agentic Web · Public NHTSA &amp; EPA data · Runs in your browser</p>
+          <h1>Your Own <span class="hero-accent-word">Car</span></h1>
+        </div>
+      </div>
+
+      <div class="container">
+        <div id="podium-stage" class="podium-stage" tabindex="0" role="group" aria-roledescription="carousel"
+          aria-label="Body types. Use the left and right arrow keys to rotate.">
+          <div class="podium-floor" aria-hidden="true">
+            <div class="podium-shadow"></div>
+            <svg class="podium-rings" viewBox="0 0 400 120" focusable="false">
+              <ellipse class="ring ring-1" cx="200" cy="60" rx="150" ry="34" />
+              <ellipse class="ring ring-2" cx="200" cy="60" rx="150" ry="34" />
+              <ellipse class="ring ring-3" cx="200" cy="60" rx="150" ry="34" />
+              <ellipse class="ring-base" cx="200" cy="60" rx="186" ry="44" />
+              <ellipse class="ring-land" cx="200" cy="60" rx="150" ry="34" />
+            </svg>
+          </div>
+          <div class="podium-cars"></div>
+        </div>
+        <p id="hero-agent" class="hero-agent"><span class="hero-agent-tag"><span class="agent-dot" aria-hidden="true"></span>Agent</span><span class="hero-agent-text" aria-hidden="true"></span></p>
+        <div id="segment-pills" class="segment-pills" role="group" aria-label="Body type"></div>
+        <p id="podium-live" class="sr-only" role="status"></p>
+      </div>
+      </div>
+      <div class="container">
+        <section class="hero-brands" aria-labelledby="hero-brands-heading">
+          <div class="hero-brands-head">
+            <h2 id="hero-brands-heading">SUV listings by brand</h2>
+            <label for="hero-brand-search" class="sr-only">Filter brands</label>
+            <input id="hero-brand-search" type="search" placeholder="Search a brand…" autocomplete="off" />
+          </div>
+          <div id="hero-brand-list" class="hero-brand-list"></div>
+          <div id="hero-brand-panel" class="hero-brand-panel" hidden></div>
+        </section>
+      </div>
+    </header>
+    <!-- Async and after the hero markup: runs as soon as it loads, without waiting for script.js. -->
+    <script type="module" async src="./hero.js"></script>
+
       <main class="container">
-        <section class="panel-card" aria-labelledby="listings-heading">
+        <section id="listings-section" class="panel-card" aria-labelledby="listings-heading">
           <div class="section-head">
-            <h2 id="listings-heading">Sample listings</h2>
+            <h2 id="listings-heading">All sample listings</h2>
             <p id="listings-count" class="muted" role="status"></p>
           </div>
           <p class="listings-note">
             YourOwnAuto is a hackathon project. These listings are synthetic: they come from a fictional sample dealer, Lakefront Motors, and are not real cars for sale.
-            Every VIN, price, mileage and city is made-up test data. Open a model to read the real public NHTSA and EPA record for that model year.
+            Every VIN, price, mileage and city is made-up test data. Photos show the model, from a nearby model year where there is one, not the exact car. The listing page has the damage diagram.
           </p>
           <form id="listings-filters" class="models-filters" role="search">
             <label>Search
@@ -72,11 +127,6 @@
             </label>
             <button id="listings-reset" type="button" class="btn-link">Reset</button>
           </form>
-          <ul class="damage-legend" aria-label="Body diagram legend">
-            <li><i class="swatch swatch-original"></i>Original panel</li>
-            <li><i class="swatch swatch-painted"></i>Repainted</li>
-            <li><i class="swatch swatch-replaced"></i>Replaced</li>
-          </ul>
           <div id="listings-grid" class="listings-grid"></div>
           <p id="listings-empty" class="muted" hidden>No sample listings match these filters.</p>
           <div class="models-more-row">
@@ -92,5 +142,6 @@
       </footer>
     </div>
   </div>
+  <div id="buyer-dock"></div>
 </body>
 </html>

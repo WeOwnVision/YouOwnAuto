@@ -6,7 +6,8 @@ import { NhtsaAuditor } from "./lib/nhtsa-auditor.js";
 import { ORIGINS } from "./lib/origins.config.js";
 import { OfflineStore } from "./lib/store.js";
 import { VehicleResearch } from "./lib/vehicle-research.js";
-import { EnginePicker, matchesEngine } from "./lib/engine-options.js";
+import { loadRecords } from "./nhtsa-record.js";
+import { yearGap, yearPhoto } from "./year-photos.js";
 import { VinScanner } from "./lib/vin-scanner.js";
 
 const FORMAT_CURRENCY = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -16,15 +17,10 @@ const MAX_REPORTS = 12;
 const MAX_CATALOGS = 8;
 const CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const REPORT_TTL_MS = 24 * 60 * 60 * 1000;
+const NO_EPA_TTL_MS = 10 * 60 * 1000;
 const MAX_COMPARE = VehicleResearch.MAX_COMPARE;
 const MODELS_PAGE = 48; // cards per "Show more" step on the All models page
 const EMPTY_MODEL_FILTER = { query: "", make: "", type: "", year: "", status: "" };
-
-const CONCERN_LABELS = {
-  LOW_CONCERN: "Low concern",
-  MODERATE_CONCERN: "Moderate concern",
-  HIGH_CONCERN: "High concern",
-};
 
 const VERDICT_LABELS = {
   VERIFIED_CLEAN: "Claims verified",
@@ -56,6 +52,12 @@ export function yearRanges(years = []) {
   return parts.join(", ");
 }
 
+/** Engine and trim names of photos taken outside the US. */
+const OTHER_MARKET = /i-VT?E[CT]|VVT-I|diesel|D-?4D|CDTi|TDCi|TDI|_wagon_\(|e-?HEV|arri%C3%A8re|arrière|rear|interior/i;
+
+/** "FUEL/PROPULSION SYSTEM" → "fuel / propulsion system". */
+const sentence = (text) => String(text).toLowerCase().replace(/\s*[/:]\s*/g, " / ");
+
 export class CarProofResearchPage {
   constructor() {
     this.brands = BRANDS;
@@ -82,7 +84,6 @@ export class CarProofResearchPage {
     this.latestPeerInspection = null;
     this.traceLog = [];
     this.queryHistory = [];
-    this.brandFilter = "";
     this.bound = false;
     this.onTrace = (stage, target, detail) => this.recordTrace(stage, target, detail);
     this.hydrateFromStorage();
@@ -206,8 +207,6 @@ export class CarProofResearchPage {
         this.selection = { make: catalog.make, model: "", year: null };
         this.persistToStorage();
       }
-      this.renderBrandGrid();
-      this.renderPicker(catalog.ok ? "" : catalog.reason);
       this.renderTraceLog();
     }
     return catalog;
@@ -377,6 +376,8 @@ export class CarProofResearchPage {
     link.href = url;
     box.append(link, this.node("span", "muted", " Photo gallery, every model year and the full report with specifications."));
     const heading = this.el("report-heading");
+    if (!this.current && heading) heading.textContent = "Model page";
+    section.hidden = false;
     if (heading && typeof heading.after === "function") heading.after(box);
     else section.append(box);
     this.reveal("report-section");
@@ -394,12 +395,14 @@ export class CarProofResearchPage {
   async researchModel(params = {}, updateUi = false) {
     const key = reportKey(params);
     const cached = this.reportCache.get(key);
-    const fresh = cached && Date.now() - Date.parse(cached.provenance?.researchedAt || 0) < REPORT_TTL_MS;
+    // A report that got no mpg from EPA is asked again sooner: EPA is the main source, the estimate only its reserve.
+    const ttl = cached && !cached.fuelEconomy ? Math.min(REPORT_TTL_MS, NO_EPA_TTL_MS) : REPORT_TTL_MS;
+    const fresh = cached && Date.now() - Date.parse(cached.provenance?.researchedAt || 0) < ttl;
     let report;
     if (fresh && !params.refresh) {
       report = { ...cached, fromCache: true };
     } else {
-      if (updateUi) this.setPickerFeedback(`Researching ${params.year} ${this.displayMake(params.make)} ${params.model}…`);
+      if (updateUi) this.setOpenFeedback(`Reading NHTSA and EPA records for the ${params.year} ${this.displayMake(params.make)} ${params.model}…`);
       report = await VehicleResearch.researchModel(params, { onTrace: this.onTrace });
       if (report.ok) {
         const storeKey = reportKey(report.vehicle);
@@ -409,26 +412,32 @@ export class CarProofResearchPage {
         report = { ...cached, fromCache: true, offline: true };
       }
     }
+    if (report.ok && !report.fuelEconomy) report.fuelEstimate = await this.fuelEstimate(report.vehicle);
 
     if (updateUi) {
       if (report.ok) {
         this.selection = { make: report.vehicle.make, model: report.vehicle.model, year: report.vehicle.year };
         this.current = { kind: "model", report };
-        this.setPickerFeedback(
-          `${this.vehicleLabel(report.vehicle)}: ${CONCERN_LABELS[report.concern.level]}${report.fromCache ? " (saved report)" : ""}.`
-        );
-        this.renderBrandGrid();
-        this.renderPicker();
+        await this.loadCounts();
+        this.setOpenFeedback("");
         this.renderReport();
         this.revealReport();
       } else {
-        this.setPickerFeedback(report.reason);
-        this.renderReportError(report.reason);
+        this.setOpenFeedback(report.reason);
       }
       this.renderTraceLog();
     }
     this.persistToStorage();
     return report;
+  }
+
+  /** Combined mpg {min, max} from EPA's lab tests, for when fueleconomy.gov gives none. */
+  async fuelEstimate({ make, model, year }) {
+    try {
+      return (await import("./buyer/engines.js")).estimatedMpg(make, model, year);
+    } catch {
+      return null;
+    }
   }
 
   async compareModels(params = {}, updateUi = false) {
@@ -437,9 +446,14 @@ export class CarProofResearchPage {
     const result = await VehicleResearch.compareModels(items, {
       research: (item) => this.researchModel(item, false),
     });
+    for (const row of result.rows || []) {
+      const estimate = row.ok && !row.combinedMpg ? await this.fuelEstimate(row.vehicle) : null;
+      if (estimate) row.combinedMpgEstimate = estimate;
+    }
     if (updateUi) {
       this.latestComparison = result;
       this.setCompareFeedback(result.ok ? "" : result.reason);
+      this.renderCompare();
       this.renderCompareTable();
       this.renderTraceLog();
     }
@@ -557,8 +571,8 @@ export class CarProofResearchPage {
         this.current = { kind: "vin", audit };
         const make = VehicleResearch.normalizeMake(audit.decoded.make);
         this.selection = { make, model: audit.decoded.model, year: audit.decoded.year };
-        this.renderBrandGrid();
-        this.renderPicker();
+        if (!audit.fuelEconomy) audit.fuelEstimate = await this.fuelEstimate(this.selection);
+        await this.loadCounts();
         this.renderReport();
         this.revealReport();
       }
@@ -658,9 +672,8 @@ export class CarProofResearchPage {
       auditLink.textContent = ORIGINS.auditNodeNetworkUrl;
     }
     this.bindEvents();
-    this.renderBrandGrid();
-    this.renderPicker();
     this.renderReport();
+    if (this.current) void this.loadCounts().then(() => this.renderReport());
     this.renderCompare();
     this.renderCompareTable();
     this.renderPeerPanel();
@@ -695,26 +708,15 @@ export class CarProofResearchPage {
   }
 
   bindEvents() {
-    this.on("brand-search", "input", () => {
-      this.brandFilter = String(this.el("brand-search")?.value || "").trim().toLowerCase();
-      this.renderBrandGrid();
-    });
-    this.on("model-select", "change", () => {
-      this.selection = { ...this.selection, model: this.el("model-select")?.value || "", year: null };
-      this.renderPicker();
-    });
-    this.on("year-select", "change", () => {
-      const v = this.el("year-select")?.value || "";
-      this.selection = { ...this.selection, year: v ? Number(v) : null };
-      this.renderPicker();
-    });
-    this.on("engine-select", "change", () => {
-      if (this.current?.kind === "model" && reportKey(this.current.report.vehicle) === reportKey(this.selection)) this.renderReport();
-    });
-    this.on("research-btn", "click", () => void this.researchFromPicker());
-    this.on("open-input-form", "submit", (event) => {
+    this.on("open-input-form", "submit", async (event) => {
       event.preventDefault();
-      void this.handleOpenBarSubmit();
+      const button = this.el("check-btn");
+      if (button) button.disabled = true;
+      try {
+        await this.handleOpenBarSubmit();
+      } finally {
+        if (button) button.disabled = false;
+      }
     });
     const photoBtn = this.el("vin-photo-btn");
     const photoInput = this.el("vin-photo-input");
@@ -728,9 +730,11 @@ export class CarProofResearchPage {
     }
     this.on("demo-chip-1", "click", () => void this.runDemoScenario("research"));
     this.on("demo-chip-2", "click", () => void this.runDemoScenario("compare"));
-    this.on("demo-chip-3", "click", () => void this.runDemoScenario("partner"));
     this.on("compare-run", "click", () => void this.compareModels({}, true));
-    this.on("compare-clear", "click", () => this.manageCompare({ action: "clear" }));
+    this.on("compare-clear", "click", () => {
+      this.manageCompare({ action: "clear" });
+      if (this.current) this.renderReport();
+    });
     this.on("history-clear", "click", () => this.clearQueryHistory());
 
     // All models page
@@ -759,39 +763,6 @@ export class CarProofResearchPage {
       this.modelsLimit += MODELS_PAGE;
       this.renderAllModels();
     });
-  }
-
-  async selectBrand(make) {
-    const brand = this.brandFor(make);
-    this.selection = { make: VehicleResearch.normalizeMake(make), model: "", year: null };
-    this.renderBrandGrid();
-    this.renderPicker();
-    this.setPickerFeedback(`Loading ${brand?.name || make} models…`);
-    const catalog = await this.listModels({ make }, true);
-    if (catalog.ok) {
-      this.setPickerFeedback(`${catalog.modelCount} ${brand?.name || catalog.make} models (${catalog.yearRange.from}–${catalog.yearRange.to}). Choose a model.`);
-    }
-  }
-
-  async researchFromPicker() {
-    const { make, model, year } = this.selection;
-    if (!make || !model || !year) {
-      this.setPickerFeedback("Choose a brand, a model and a year first.");
-      return;
-    }
-    const btn = this.el("research-btn");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Researching…";
-    }
-    try {
-      await this.researchModel({ make, model, year }, true);
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Research";
-      }
-    }
   }
 
   async handlePhotoUpload(file) {
@@ -848,7 +819,7 @@ export class CarProofResearchPage {
   async handleOpenBarSubmit() {
     const raw = String(this.el("open-input")?.value || "").trim();
     if (!raw) {
-      this.setOpenFeedback("Paste a VIN, listing text with a VIN, or an agentic website URL.");
+      this.setOpenFeedback("Type a model and year, or paste a VIN or a listing.");
       return;
     }
     if (/^https?:\/\//i.test(raw) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/i.test(raw)) {
@@ -870,40 +841,32 @@ export class CarProofResearchPage {
       this.setOpenFeedback(result.ok ? this.vinSummary(result) : result.reason);
       return;
     }
-    const vehicle = this.parseVehicleText(raw);
+    // "cr-v 2019", "2020 RAV4 vs CR-V": models of the catalog, with or without their brand.
+    const { vehiclesIn } = await import("./buyer/model-records.js");
+    const cars = vehiclesIn(raw);
+    if (cars.length > 1) {
+      await this.compareCars(cars);
+      return;
+    }
+    const vehicle = cars[0] || this.parseVehicleText(raw);
     if (vehicle?.model && vehicle.year) {
-      this.setOpenFeedback("");
-      await this.researchModel(vehicle, true);
+      const report = await this.researchModel(vehicle, true);
+      if (report.ok && vehicle.assumed) this.setOpenFeedback(`No year given, so this is the ${vehicle.year} model year. Add a year for another one.`);
       return;
     }
-    if (vehicle) {
-      await this.selectBrand(vehicle.make);
-      this.setOpenFeedback(`Pick a ${this.displayMake(vehicle.make)} model and year above.`);
+    if (vehicle && !vehicle.model) {
+      this.openAllModels({ make: vehicle.make });
       return;
     }
-    this.setOpenFeedback('Not recognized. Paste a 17-character VIN, listing text with a VIN, a site URL, or a vehicle like "2019 Mazda CX-5".');
+    this.setOpenFeedback('That car was not found. Try a model and year like "2019 Mazda CX-5", or paste a 17-character VIN.');
   }
 
   async runDemoScenario(name) {
     if (name === "research") {
       await this.researchModel({ make: "MAZDA", model: "CX-5", year: 2019 }, true);
     } else if (name === "compare") {
-      this.manageCompare({ action: "clear" });
-      this.manageCompare({ action: "add", make: "TOYOTA", model: "RAV4", year: 2020 });
-      this.manageCompare({ action: "add", make: "HONDA", model: "CR-V", year: 2020 });
-      await this.compareModels({}, true);
-      this.reveal("compare-panel");
-    } else if (name === "partner") {
-      this.setOpenFeedback(`Inspecting partner Audit Node at ${ORIGINS.auditNodeNetworkUrl}…`);
-      const res = await this.inspectPeerAgent(ORIGINS.auditNodeNetworkUrl, true);
-      this.setOpenFeedback(res.ok ? `Partner node online: ${res.brand} (${res.actions.agentTools.join(", ")}).` : res.reason);
-      this.reveal("peer-panel");
+      await this.compareCars([{ make: "TOYOTA", model: "RAV4", year: 2020 }, { make: "HONDA", model: "CR-V", year: 2020 }]);
     }
-  }
-
-  setPickerFeedback(text) {
-    const node = this.el("picker-feedback");
-    if (node) node.textContent = text;
   }
 
   setOpenFeedback(text) {
@@ -957,20 +920,24 @@ export class CarProofResearchPage {
     return { ok: true, view: next };
   }
 
-  /** Load data/photos.js once (about 200 KB), only when a page needs photos. */
+  /** Load data/photos.js and photos-more.js once (about 230 KB), only when a page needs photos. */
   loadPhotos() {
     if (this.photos) return Promise.resolve(this.photos);
     if (!this.photosLoading) {
-      this.photosLoading = import("./data/photos.js")
-        .then((m) => (this.photos = m.PHOTOS?.photos || {}))
+      this.photosLoading = Promise.all([import("./data/photos.js"), import("./data/photos-more.js")])
+        .then(([m, more]) => (this.photos = { ...more.MORE_PHOTOS, ...m.PHOTOS?.photos }))
         .catch(() => (this.photos = {}));
     }
     return this.photosLoading;
   }
 
+  photoKey(make, model) {
+    return `${VehicleResearch.normalizeMake(make)}|${VehicleResearch.modelKey(model)}`;
+  }
+
   /** Photo and credit for a model, or null. Call loadPhotos() first. */
   photoFor(make, model) {
-    const row = this.photos?.[`${VehicleResearch.normalizeMake(make)}|${VehicleResearch.modelKey(model)}`];
+    const row = this.photos?.[this.photoKey(make, model)];
     if (!row) return null;
     const [url, file, author, license, article] = row;
     return {
@@ -1015,8 +982,6 @@ export class CarProofResearchPage {
   async researchFromCatalog(make, model, year) {
     this.showView("research");
     this.selection = { make, model, year };
-    this.renderBrandGrid();
-    this.renderPicker();
     return this.researchModel({ make, model, year }, true);
   }
 
@@ -1137,320 +1102,147 @@ export class CarProofResearchPage {
     return box;
   }
 
-  /** Photo shown at the top of a model-year report, when one is known. */
-  reportPhoto(vehicle) {
-    // The model page has its own gallery above the report.
-    if (this.el("model-hero")) return null;
-    if (!this.photos) {
-      void this.loadPhotos().then(() => {
-        if (this.photoFor(vehicle.make, vehicle.model) && this.current?.kind === "model") this.renderReport();
-      });
-      return null;
-    }
-    const photo = this.photoFor(vehicle.make, vehicle.model);
-    if (!photo) return null;
-    const figure = this.node("figure", "report-photo");
-    const img = this.node("img", "model-photo");
-    img.src = photo.url;
-    img.alt = `${this.displayMake(vehicle.make)} ${vehicle.model} (representative photo)`;
-    img.addEventListener("error", () => {
-      figure.hidden = true;
-    });
-    const credit = this.node("figcaption", "photo-credit");
-    const link = this.node("a", "", `${photo.author}, ${photo.license}`);
-    link.href = photo.fileUrl;
-    link.target = "_blank";
-    link.rel = "noopener";
-    credit.append(`Representative photo of the ${photo.article}; may not match ${vehicle.year}. `, link);
-    figure.append(img, credit);
-    if (!this.el("model-hero")) {
-      const more = this.node("a", "report-photo-more", "More photos and every model year →");
-      more.href = modelPageUrl(vehicle.make, vehicle.model, vehicle.year);
-      figure.append(more);
-    }
-    return figure;
-  }
-
   // ---------------------------------------------------------------------------
   // Rendering
   // ---------------------------------------------------------------------------
 
-  renderBrandGrid() {
-    const grid = this.el("brand-grid");
-    if (!grid) return;
-    const shown = this.brands.filter((b) => !this.brandFilter || b.name.toLowerCase().includes(this.brandFilter));
-    const tiles = shown.map((b) => {
-      const tile = this.node("button", "brand-tile");
-      tile.type = "button";
-      tile.setAttribute("aria-pressed", String(b.make === this.selection.make));
-      tile.setAttribute("data-make", b.make);
-      if (b.logoUrl) {
-        const img = this.node("img", "brand-logo");
-        img.src = b.logoUrl;
-        img.alt = "";
-        img.loading = "lazy";
-        img.width = 36;
-        img.height = 36;
-        tile.append(img);
-      } else {
-        const badge = this.node("span", "brand-initials", b.initials);
-        badge.setAttribute("aria-hidden", "true");
-        tile.append(badge);
-      }
-      tile.append(this.node("span", "brand-name", b.name));
-      tile.addEventListener("click", () => void this.selectBrand(b.make));
-      return tile;
+  /** NHTSA's own counts by model year, the reserve for what the live search misses. */
+  async loadCounts() {
+    this.counts ??= await loadRecords();
+  }
+
+  /** Compare these model years and show the table: the box, the example and "+ Compare" all end here. */
+  async compareCars(cars) {
+    this.manageCompare({ action: "clear" });
+    for (const car of cars) this.manageCompare({ action: "add", ...car });
+    this.reveal("compare-section");
+    return this.compareModels({}, true);
+  }
+
+  /** A photo near the model year, else the model's one photo. near: false when it can be another generation. */
+  async carPhoto({ make, model, year }) {
+    this.yearPhotos ??= import("./data/photos-by-year.js").then((m) => m.YEAR_PHOTOS).catch(() => null);
+    const [byYear] = await Promise.all([this.yearPhotos, this.loadPhotos()]);
+    const rows = byYear?.photos[this.photoKey(make, model)] || [];
+    // Within a year, file names of other markets go last: there the older generation can still be on sale.
+    const far = (row) => yearGap(year, row) + (OTHER_MARKET.test(row[3]) ? 0.5 : 0);
+    const best = rows.reduce((a, b) => (!a || far(b) < far(a) ? b : a), null);
+    if (best && yearGap(year, best) <= 2) return { ...yearPhoto(best, byYear.credits), near: true };
+    const photo = this.photoFor(make, model);
+    return photo && { ...photo, near: false };
+  }
+
+  carFigure(vehicle) {
+    const figure = this.node("figure", "car-card-photo");
+    figure.append(this.brandBadge(vehicle.make, "model-photo-fallback"));
+    void this.carPhoto(vehicle).then((photo) => {
+      if (!photo) return;
+      const img = this.node("img", "model-photo");
+      img.src = photo.url;
+      img.alt = `${this.displayMake(vehicle.make)} ${vehicle.model}`;
+      const credit = this.node("figcaption", "photo-credit");
+      const link = this.node("a", "", `${photo.author}, ${photo.license}`);
+      link.href = photo.fileUrl;
+      link.target = "_blank";
+      link.rel = "noopener";
+      credit.append(photo.near ? "Photo: " : "Photo of the model, maybe of another year: ", link);
+      img.addEventListener("error", () => figure.replaceChildren(this.brandBadge(vehicle.make, "model-photo-fallback")));
+      figure.replaceChildren(img, credit);
     });
-    if (!tiles.length) {
-      grid.replaceChildren(this.node("p", "muted", "No brand matches. You can still type e.g. \"2015 Saab 9-3\" in the box below."));
-      return;
-    }
-    grid.replaceChildren(...tiles);
+    return figure;
   }
 
-  renderPicker(errorText = "") {
-    const brandEl = this.el("selected-brand");
-    const modelSel = this.el("model-select");
-    const yearSel = this.el("year-select");
-    const btn = this.el("research-btn");
-    const { make, model, year } = this.selection;
-    if (brandEl) brandEl.textContent = make ? this.displayMake(make) : "No brand selected";
-
-    const catalog = make ? VehicleResearch.catalogCache.get(make) : null;
-    if (modelSel) {
-      const first = new Option(catalog ? "Choose a model" : make ? "Loading models…" : "Choose a brand first", "");
-      const options = catalog?.ok
-        ? catalog.models.map((m) => new Option(`${m.model} (${yearRanges(m.years)})`, m.model))
-        : [];
-      modelSel.replaceChildren(first, ...options);
-      modelSel.disabled = !catalog?.ok;
-      modelSel.value = catalog?.models?.some((m) => m.model === model) ? model : "";
-    }
-    const entry = catalog?.ok ? catalog.models.find((m) => m.model === model) : null;
-    if (yearSel) {
-      const first = new Option(entry ? "Choose a year" : "Choose a model first", "");
-      const options = entry ? entry.years.map((y) => new Option(String(y), String(y))) : [];
-      yearSel.replaceChildren(first, ...options);
-      yearSel.disabled = !entry;
-      yearSel.value = entry && year && entry.years.includes(year) ? String(year) : "";
-    }
-    if (btn) btn.disabled = !(make && model && year);
-    const engineSel = this.el("engine-select");
-    if (engineSel) {
-      this.enginePicker ??= new EnginePicker(engineSel);
-      void this.enginePicker.update(this.selection);
-    }
-    if (errorText) this.setPickerFeedback(errorText);
+  /** The four facts of one model year, from a model report or a VIN audit. */
+  carFacts(r, vehicle) {
+    const saved = this.counts?.({ claimed: vehicle });
+    const down = (name) => (r.warnings || []).some((w) => w.startsWith(`${name} unavailable`));
+    // The live search misses some names (a C-Class recall filed under C300): then the saved count.
+    const count = (live, kept, name) => (live || kept ? FORMAT_INT.format(live || kept) : down(name) ? "No answer" : "0");
+    const range = (values) => {
+      const list = values.map(Number).filter((n) => n > 0);
+      return list.length ? (Math.min(...list) === Math.max(...list) ? String(list[0]) : `${Math.min(...list)}–${Math.max(...list)}`) : "";
+    };
+    const tests = r.safetyRatings?.variants || (r.safetyRatings ? [r.safetyRatings] : []);
+    const stars = Math.max(0, ...tests.map((v) => Number(v.overallRating)).filter(Number.isFinite));
+    const fuel = r.fuelEconomy?.variants || (r.fuelEconomy ? [r.fuelEconomy] : []);
+    const estimate = r.fuelEstimate && range([r.fuelEstimate.min, r.fuelEstimate.max]);
+    const recalls = r.recallSummary, urgent = (recalls.parkItCount || 0) + (recalls.parkOutsideCount || 0) || (recalls.totalRecalls ? 0 : saved?.urgent || 0);
+    return [
+      ["Recalls", count(recalls.totalRecalls, saved?.recalls, "Recalls"), urgent ? `${urgent} say do not drive or park outside` : "", urgent > 0],
+      ["Owner complaints", count(r.complaintSummary.totalComplaints, saved?.complaints, "Complaints"), ""],
+      ["Crash tests", stars ? `${stars} of 5` : "Not rated", stars ? "stars, best version" : ""],
+      ["Fuel economy", range(fuel.map((v) => v.combinedMpg)) || estimate || "No figure", range(fuel.map((v) => v.combinedMpg)) ? "mpg combined" : estimate ? "mpg, estimate from EPA lab tests" : ""],
+    ];
   }
 
-  renderReportError(reason) {
-    const body = this.el("report-body");
-    const heading = this.el("report-heading");
-    if (heading) heading.textContent = "Research";
-    if (body) body.replaceChildren(this.node("p", "alert-line", reason));
-  }
-
+  /** The short answer about one car. The model page has the full report. */
   renderReport() {
+    const section = this.el("report-section");
     const body = this.el("report-body");
     const heading = this.el("report-heading");
     if (!body) return;
+    const audit = this.current?.kind === "vin" ? this.current.audit : null;
+    const r = audit || this.current?.report;
+    const v = audit ? { make: VehicleResearch.normalizeMake(audit.decoded.make), model: audit.decoded.model, year: Number(audit.decoded.year) } : r?.vehicle;
     // A model-page link left by the assistant goes away once another model is shown.
-    const v = this.current?.report?.vehicle;
     if (this.modelPageCtaKey && v && this.modelPageCtaKey !== `${v.make}|${VehicleResearch.modelKey(v.model)}`) {
       this.el("model-page-cta")?.remove();
       this.modelPageCtaKey = null;
     }
-    if (!this.current) {
-      if (heading) heading.textContent = "Research";
-      body.replaceChildren(
-        this.node("p", "muted", "Pick a brand, model and year, then press Research. You will see recalls, owner complaints, crash-test ratings and fuel economy for that model year.")
-      );
+    if (section) section.hidden = !r && !this.modelPageCtaKey;
+    if (!r) {
+      body.replaceChildren();
       return;
     }
-    if (this.current.kind === "vin") {
-      this.renderVinAudit(body, heading, this.current.audit);
-      return;
-    }
-    const r = this.current.report;
-    if (heading) heading.textContent = this.vehicleLabel(r.vehicle);
-    const photo = this.reportPhoto(r.vehicle);
-    const engine = this.enginePicker?.selected(r.vehicle);
-    const specs = engine && r.specs ? {
-      ...r.specs, powertrains: (r.specs.powertrains || []).filter(row => matchesEngine(engine, row))
-    } : r.specs;
-    const variants = r.fuelEconomy?.variants;
-    const fuel = engine ? variants?.filter(row => matchesEngine(engine, row)) : variants;
-    const nodes = [
-      ...(photo ? [photo] : []),
-      this.concernBlock(r.concern),
-      this.reportActions(r.vehicle),
-      ...(engine ? [this.node("p", "muted", `Selected engine · ${engine.label}. Powertrain and fuel rows match available specifications. Recalls and complaints cover the full model year.`)] : []),
-      this.specsSection(specs),
-      this.section("Crash-test ratings (NHTSA 5-Star)", this.safetyTable(r.safetyRatings?.variants)),
-      this.section("Fuel economy (EPA)", this.fuelTable(fuel)),
-      this.section(`Recalls (${r.recallSummary.totalRecalls})`, this.recallList(r.recallSummary)),
-      this.section(`Owner complaints (${FORMAT_INT.format(r.complaintSummary.totalComplaints)})`, this.complaintBlock(r.complaintSummary)),
-    ];
-    if (r.warnings?.length) nodes.push(this.listBlock("warnings", r.warnings));
-    if (r.fromCache) nodes.push(this.node("p", "muted", `Saved report from ${new Date(r.provenance.researchedAt).toLocaleString()}.`));
-    nodes.push(this.sourcesBlock(r.provenance));
-    body.replaceChildren(...nodes);
-  }
+    if (heading) heading.textContent = this.vehicleLabel(v) + (audit ? ` · VIN ${audit.vin}` : "");
 
-  renderVinAudit(body, heading, a) {
-    const d = a.decoded;
-    if (heading) heading.textContent = `${d.year} ${this.displayMake(d.make)} ${d.model} · VIN ${a.vin}`;
-    const specs = this.table(
-      ["Trim", "Drive", "Engine", "Fuel", "Body", "Transmission", "Built in"],
-      [[
-        d.trim || "—",
-        d.drivetrain || "—",
-        d.displacementL ? `${d.displacementL} L${d.cylinders ? ` · ${d.cylinders} cyl` : ""}` : "—",
-        d.fuelType || "—",
-        d.bodyClass || "—",
-        d.transmission || "—",
-        d.plantCountry || "—",
-      ]]
+    const info = this.node("div", "car-card-info");
+    if (audit) {
+      const d = audit.decoded;
+      info.append(this.node("p", "car-card-vin", [d.trim, d.drivetrain, d.displacementL ? `${d.displacementL} L${d.cylinders ? ` ${d.cylinders}-cylinder` : ""}` : "", d.fuelType, d.plantCountry ? `built in ${String(d.plantCountry).toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bUsa\b/, "USA").replace(/^United States.*/, "the USA")}` : ""].filter(Boolean).join(" · ")));
+      info.append(audit.claimDiff.fields.length ? this.claimBlock(audit.claimDiff)
+        : this.node("p", "muted", "To check what a seller says, paste the listing text together with the VIN."));
+    }
+    const facts = this.node("dl", "car-facts");
+    for (const [label, value, note, alert] of this.carFacts(r, v)) {
+      const box = this.node("div", alert ? "is-alert" : "");
+      const dd = this.node("dd", "", value);
+      if (note) dd.append(this.node("small", "", note));
+      box.append(this.node("dt", "", label), dd);
+      facts.append(box);
+    }
+    const top = r.complaintSummary.topComponents?.[0]?.component;
+    info.append(
+      facts,
+      this.node("p", "muted", `${top ? `Most complaints are about: ${sentence(top)}. ` : ""}Counts cover every US ${this.vehicleLabel(v)}, not one car, and popular models collect more.${r.fromCache ? ` Read ${new Date(r.provenance.researchedAt).toLocaleDateString("en-US")}.` : ""}`),
+      this.cardActions(v)
     );
-    const claims = a.claimDiff.fields.length
-      ? this.claimBlock(a.claimDiff)
-      : this.node("p", "muted", "No seller claims to check. Paste listing text together with the VIN (for example \"2018 CR-V AWD Touring, no recalls, VIN …\") to check what a seller says.");
-    const nodes = [
-      this.section("Decoded from the VIN (NHTSA vPIC)", specs),
-      this.section("Seller claims", claims),
-    ];
-    if (a.concern) nodes.push(this.concernBlock(a.concern));
-    nodes.push(
-      this.reportActions({ make: d.make, model: d.model, year: d.year }, true),
-      this.specsSection(a.specs, "Model-year specifications"),
-      this.section("Crash-test rating for this drivetrain", this.safetyTable(a.safetyRatings ? [a.safetyRatings] : null)),
-      this.section("Fuel economy for this engine", this.fuelTable(a.fuelEconomy ? [{ ...a.fuelEconomy, option: "", drive: d.drivetrain }] : null)),
-      this.section(`Model-year recalls (${a.recallSummary.totalRecalls})`, this.recallList(a.recallSummary)),
-      this.section(`Model-year owner complaints (${FORMAT_INT.format(a.complaintSummary.totalComplaints)})`, this.complaintBlock(a.complaintSummary))
-    );
-    if (a.warnings?.length) nodes.push(this.listBlock("warnings", a.warnings));
-    nodes.push(this.sourcesBlock(a.provenance));
-    body.replaceChildren(...nodes);
+    const card = this.node("div", "car-card");
+    card.append(this.carFigure(v), info);
+    body.replaceChildren(card);
   }
 
-  /** "Vehicle specifications": powertrains (EPA), dimensions and weight (Canadian specs), safety equipment (NCAP). */
-  specsSection(specs, title = "Vehicle specifications") {
-    const sec = this.node("section", "report-section specs-section");
-    sec.append(this.node("h3", "", title));
-    if (!specs) {
-      sec.append(this.node("p", "muted", "No specifications were found for this model year in the EPA, NHTSA or Transport Canada data."));
-      return sec;
+  cardActions(vehicle) {
+    const row = this.node("div", "report-actions");
+    const full = this.node("a", "btn-dark", "Full report →");
+    full.href = modelPageUrl(vehicle.make, vehicle.model, vehicle.year);
+    const key = reportKey(vehicle);
+    const added = this.compareItems.some((i) => reportKey(i) === key);
+    const compare = this.node("button", added ? "btn-secondary active" : "btn-secondary", added ? "In comparison" : "+ Compare");
+    compare.type = "button";
+    compare.addEventListener("click", () => {
+      const res = this.manageCompare({ action: added ? "remove" : "add", ...vehicle });
+      if (!res.ok) this.setOpenFeedback(res.reason);
+      this.renderReport();
+      if (!added && res.ok && this.compareItems.length > 1) void this.compareModels({}, true);
+    });
+    row.append(full, compare);
+    if (this.brandFor(vehicle.make)) {
+      const cars = this.node("a", "car-card-listings", "Sample listings →");
+      cars.href = `./listings.html?${new URLSearchParams({ make: this.displayMake(vehicle.make), model: vehicle.model })}`;
+      row.append(cars);
     }
-    // "Powertrains are from the 2026 model year…" goes right under the heading, where it is seen.
-    const borrowed = (specs.notes || []).filter((n) => / are from the [0-9]{4} model year/.test(n));
-    for (const note of borrowed) sec.append(this.node("p", "specs-borrowed", note));
-    const cmIn = (cm) => (cm ? `${FORMAT_INT.format(cm)} cm · ${(cm / 2.54).toFixed(1)} in` : "—");
-    const kgLb = (kg) => (kg ? `${FORMAT_INT.format(kg)} kg · ${FORMAT_INT.format(Math.round(kg * 2.20462))} lb` : "—");
-    const yesNo = (v) => (v === true ? "Yes" : v === false ? "No" : "—");
-
-    if (specs.powertrains?.length) {
-      // Columns appear only when at least one powertrain has a value for them.
-      const any = (field) => specs.powertrains.some((p) => p[field] !== null && p[field] !== undefined && p[field] !== "");
-      const hpText = (hp) => {
-        if (!hp) return "—";
-        const kw = String(hp)
-          .split("–")
-          .map((n) => Math.round(Number(n) * 0.7457))
-          .join("–");
-        return `${hp} hp · ${kw} kW`;
-      };
-      const cols = [
-        ["Engine / motor", (p) => p.engine || "—", true],
-        ["Horsepower", (p) => hpText(p.horsepower), any("horsepower")],
-        ["Transmission", (p) => p.transmission || "—", true],
-        ["Drive", (p) => p.drive || "—", true],
-        ["Fuel", (p) => p.fuelType || "—", any("fuelType")],
-        ["EPA class", (p) => p.vehicleClass || "—", any("vehicleClass")],
-        ["Start-stop", (p) => yesNo(p.startStop), any("startStop")],
-        ["Electric range", (p) => (p.electricRangeMiles ? `${p.electricRangeMiles} mi · ${Math.round(p.electricRangeMiles * 1.609)} km` : "—"), any("electricRangeMiles")],
-      ].filter(([, , show]) => show);
-      sec.append(
-        this.node("h4", "specs-subhead", "Powertrain"),
-        this.table(
-          cols.map(([label]) => label),
-          specs.powertrains.map((p) => cols.map(([, value]) => value(p)))
-        )
-      );
-    }
-    if (specs.dimensions?.length) {
-      sec.append(
-        this.node("h4", "specs-subhead", "Dimensions and weight"),
-        this.table(
-          ["Version", "Length", "Width", "Height", "Wheelbase", "Curb weight"],
-          specs.dimensions.map((d) => [d.description, cmIn(d.lengthCm), cmIn(d.widthCm), cmIn(d.heightCm), cmIn(d.wheelbaseCm), kgLb(d.curbWeightKg)])
-        )
-      );
-    }
-    if (specs.safetyEquipment) {
-      const e = specs.safetyEquipment;
-      const list = this.node("dl", "specs-list");
-      const item = (label, value) => {
-        if (value === null || value === undefined || value === "") return;
-        list.append(this.node("dt", "", label), this.node("dd", "", String(value)));
-      };
-      item("Electronic stability control", e.electronicStabilityControl);
-      item("Forward collision warning", e.forwardCollisionWarning);
-      item("Lane departure warning", e.laneDepartureWarning);
-      item("Rollover risk (NHTSA)", e.rolloverRiskPercent !== null ? `${e.rolloverRiskPercent}%` : null);
-      sec.append(this.node("h4", "specs-subhead", "Safety equipment"), list);
-    }
-    for (const note of specs.notes || []) {
-      if (!borrowed.includes(note)) sec.append(this.node("p", "muted specs-note", note));
-    }
-    return sec;
-  }
-
-  section(title, content) {
-    const sec = this.node("section", "report-section");
-    sec.append(this.node("h3", "", title), content);
-    return sec;
-  }
-
-  table(columns, rows) {
-    const table = this.node("table", "data-table");
-    const thead = this.node("thead");
-    const headRow = this.node("tr");
-    for (const c of columns) headRow.append(this.node("th", "", c));
-    thead.append(headRow);
-    const tbody = this.node("tbody");
-    for (const row of rows) {
-      const tr = this.node("tr");
-      // Numbers (counts, stars, cm, kg, mpg, $) get the tabular mono face; words keep the text face.
-      for (const cell of row) {
-        const text = String(cell);
-        // "459 cm · 180.7 in" is a number; "4-Wheel Drive" and "2.5 L 4-cylinder" are words.
-        const words = text.replace(/\b(cm|in|kg|lb|hp|kw|mi|km|mpg|mpge|gal|kwh|g\/mi|of)\b/gi, "");
-        tr.append(this.node("td", /\d/.test(text) && !/[a-z]/i.test(words) ? "num" : "", text));
-      }
-      tbody.append(tr);
-    }
-    table.append(thead, tbody);
-    const wrap = this.node("div", "table-wrap");
-    wrap.append(table);
-    return wrap;
-  }
-
-  listBlock(className, items) {
-    const ul = this.node("ul", className);
-    for (const item of items) ul.append(this.node("li", "", item));
-    return ul;
-  }
-
-  concernBlock(concern) {
-    const box = this.node("div", `concern concern-${concern.level.toLowerCase().replace("_concern", "")}`);
-    box.append(this.node("p", "concern-level", CONCERN_LABELS[concern.level] || concern.level));
-    if (concern.flags.length) {
-      box.append(this.listBlock("concern-flags", concern.flags));
-    } else {
-      box.append(this.node("p", "", "No Park It recalls, fatality or fire reports, or unusually high recall or complaint counts."));
-    }
-    box.append(this.node("p", "concern-note", concern.note));
-    return box;
+    return row;
   }
 
   claimBlock(claimDiff) {
@@ -1464,142 +1256,32 @@ export class CarProofResearchPage {
     return box;
   }
 
-  reportActions(vehicle, fromVin = false) {
-    const row = this.node("div", "report-actions");
-    const key = reportKey(vehicle);
-    const inList = this.compareItems.some((i) => reportKey(i) === key);
-    const addBtn = this.node("button", inList ? "btn-secondary active" : "btn-secondary", inList ? "In compare list ✓" : "Add to compare");
-    addBtn.type = "button";
-    addBtn.addEventListener("click", () => {
-      const res = this.manageCompare({ action: inList ? "remove" : "add", ...vehicle });
-      if (!res.ok) this.setPickerFeedback(res.reason);
-      this.renderReport();
-    });
-    row.append(addBtn);
-    if (fromVin) {
-      const fullBtn = this.node("button", "btn-secondary", "Open full model-year report");
-      fullBtn.type = "button";
-      fullBtn.addEventListener("click", () => void this.researchModel(vehicle, true));
-      row.append(fullBtn);
-    }
-    return row;
-  }
-
-  safetyTable(variants) {
-    if (!variants?.length) return this.node("p", "muted", "NHTSA has not crash-tested this model year.");
-    return this.table(
-      ["Variant", "Overall", "Frontal", "Side", "Rollover"],
-      variants.map((v) => [v.description, this.stars(v.overallRating), this.stars(v.frontCrashRating), this.stars(v.sideCrashRating), this.stars(v.rolloverRating)])
-    );
-  }
-
-  stars(value) {
-    const n = Number(value);
-    return Number.isFinite(n) && n > 0 ? `${"★".repeat(n)}${"☆".repeat(Math.max(0, 5 - n))}` : value || "Not rated";
-  }
-
-  fuelTable(variants) {
-    if (!variants?.length) return this.node("p", "muted", "No matching FuelEconomy.gov record.");
-    return this.table(
-      ["EPA model", "Engine / transmission", "Drive", "Combined MPG", "City / Hwy", "Fuel cost / yr"],
-      variants.map((v) => [
-        v.epaModel,
-        v.option || "—",
-        v.drive || "—",
-        v.combinedMpg || "—",
-        v.cityMpg ? `${v.cityMpg} / ${v.highwayMpg}` : "—",
-        v.annualFuelCostUsd ? FORMAT_CURRENCY.format(v.annualFuelCostUsd) : "—",
-      ])
-    );
-  }
-
-  recallList(summary) {
-    if (!summary.totalRecalls) return this.node("p", "muted", "No NHTSA recall campaigns for this model year.");
-    const wrap = this.node("div");
-    wrap.append(
-      this.node(
-        "p",
-        "telemetry-line",
-        `${summary.hardwareRecallCount} hardware · ${summary.otaCount} over-the-air · ${summary.parkItCount} Park It · ${summary.parkOutsideCount} Park Outside`
-      )
-    );
-    const ul = this.node("ul", "recall-list");
-    for (const c of summary.campaigns) {
-      const li = this.node("li", "recall-item");
-      const tags = [c.overTheAirUpdate ? "OTA" : "", c.parkIt ? "PARK IT" : "", c.parkOutside ? "PARK OUTSIDE" : ""].filter(Boolean).join(" · ");
-      li.append(
-        this.node("strong", "", `${c.campaignNumber} · ${c.component}`),
-        this.node("span", "muted", ` ${c.reportDate}${tags ? ` · ${tags}` : ""}`),
-        this.node("p", "", c.summary)
-      );
-      ul.append(li);
-    }
-    wrap.append(ul);
-    if (summary.totalRecalls > summary.campaigns.length) {
-      wrap.append(this.node("p", "muted", `Showing ${summary.campaigns.length} of ${summary.totalRecalls}.`));
-    }
-    return wrap;
-  }
-
-  complaintBlock(s) {
-    if (!s.totalComplaints) return this.node("p", "muted", "No owner complaints filed with NHTSA for this model year.");
-    const wrap = this.node("div");
-    wrap.append(
-      this.node("p", "telemetry-line", `${s.crashes} crashes · ${s.fires} fires · ${s.injuries} injuries · ${s.deaths} deaths reported by owners`),
-      this.table(["Most-reported area", "Complaints"], s.topComponents.map((c) => [c.component, FORMAT_INT.format(c.count)]))
-    );
-    if (s.recentSamples?.length) {
-      const details = this.node("details", "samples");
-      details.append(this.node("summary", "", "Example complaints"));
-      for (const sample of s.recentSamples) {
-        details.append(this.node("p", "", `${sample.dateOfIncident || "Undated"} · ${sample.components}: ${sample.summary}`));
-      }
-      wrap.append(details);
-    }
-    return wrap;
-  }
-
-  sourcesBlock(provenance) {
-    const details = this.node("details", "sources");
-    details.append(this.node("summary", "", `Sources (${provenance.sources.length})`));
-    const ul = this.node("ul");
-    for (const url of provenance.sources) {
-      const li = this.node("li");
-      const a = this.node("a", "", url);
-      a.href = url;
-      a.target = "_blank";
-      a.rel = "noopener";
-      li.append(a);
-      ul.append(li);
-    }
-    details.append(ul);
-    if (provenance.scope) details.append(this.node("p", "muted", provenance.scope));
-    return details;
-  }
-
   renderCompare() {
-    const listEl = this.el("compare-list");
-    const countEl = this.el("compare-count");
-    const runBtn = this.el("compare-run");
-    if (countEl) countEl.textContent = `${this.compareItems.length} of ${MAX_COMPARE} (v${this.compareVersion})`;
-    if (runBtn) runBtn.disabled = this.compareItems.length < 2;
-    if (!listEl) return;
-    if (!this.compareItems.length) {
-      listEl.replaceChildren(this.node("li", "muted", "Add model years from a report to compare them side by side."));
-      return;
-    }
-    listEl.replaceChildren(
+    const section = this.el("compare-section");
+    const list = this.el("compare-list");
+    const run = this.el("compare-run");
+    if (section) section.hidden = !this.compareItems.length && !this.latestComparison?.ok;
+    if (run) run.hidden = this.compareItems.length < 2 || !!this.latestComparison?.ok;
+    if (!list) return;
+    list.hidden = !!this.latestComparison?.ok; // the table names the cars
+    list.replaceChildren(
       ...this.compareItems.map((item) => {
         const li = this.node("li", "compare-item");
         const btn = this.node("button", "btn-link", "Remove");
         btn.type = "button";
-        btn.addEventListener("click", () => this.manageCompare({ action: "remove", ...item }));
+        btn.setAttribute("aria-label", `Remove the ${this.vehicleLabel(item)}`);
+        btn.addEventListener("click", () => {
+          this.manageCompare({ action: "remove", ...item });
+          if (this.current) this.renderReport();
+        });
         li.append(this.node("span", "", this.vehicleLabel(item)), btn);
         return li;
       })
     );
+    if (this.compareItems.length === 1) list.append(this.node("li", "muted", "Check another car and press + Compare."));
   }
 
+  /** One column per car, one row per fact. */
   renderCompareTable() {
     const host = this.el("compare-table");
     if (!host) return;
@@ -1608,27 +1290,41 @@ export class CarProofResearchPage {
       host.replaceChildren();
       return;
     }
-    const range = (r, fmt = (x) => x) => (r ? (r.min === r.max ? fmt(r.min) : `${fmt(r.min)}–${fmt(r.max)}`) : "—");
+    const range = (r, fmt = (x) => x) => (r ? (r.min === r.max ? fmt(r.min) : `${fmt(r.min)}–${fmt(r.max)}`) : "–");
+    const rows = [
+      ["Recalls", (r) => FORMAT_INT.format(r.totalRecalls) + (r.parkItRecalls ? ` (${r.parkItRecalls} do not drive)` : "")],
+      ["Owner complaints", (r) => FORMAT_INT.format(r.totalComplaints)],
+      ["Most complaints", (r) => (r.topComplaintArea ? sentence(r.topComplaintArea).replace(/^./, (c) => c.toUpperCase()) : "–")],
+      ["Crashes / fires reported", (r) => `${r.crashes} / ${r.fires}`],
+      ["Crash tests", (r) => (r.bestOverallSafety ? `${r.bestOverallSafety} of 5 stars` : "Not rated")],
+      ["Combined mpg", (r) => (r.combinedMpgEstimate ? `${range(r.combinedMpgEstimate)} est.` : range(r.combinedMpg))],
+      ["Fuel cost a year", (r) => range(r.annualFuelCostUsd, (x) => FORMAT_CURRENCY.format(x))],
+    ].filter(([, value]) => res.rows.some((r) => r.ok && value(r) !== "–"));
+    const table = this.node("table", "data-table compare-cars");
+    const head = this.node("tr");
+    head.append(this.node("td"));
+    for (const { vehicle: v } of res.rows) {
+      const th = this.node("th");
+      th.setAttribute("scope", "col");
+      const link = this.node("a", "", this.vehicleLabel(v));
+      link.href = modelPageUrl(v.make, v.model, v.year);
+      th.append(link);
+      head.append(th);
+    }
+    table.append(head);
+    rows.forEach(([label, value], i) => {
+      const tr = this.node("tr");
+      const th = this.node("th", "", label);
+      th.setAttribute("scope", "row");
+      tr.append(th);
+      for (const r of res.rows) tr.append(this.node("td", "", r.ok ? String(value(r)) : i ? "–" : `No answer: ${r.reason}`));
+      table.append(tr);
+    });
+    const wrap = this.node("div", "table-wrap");
+    wrap.append(table);
     host.replaceChildren(
-      this.table(
-        ["Model year", "Concern", "Recalls (hardware)", "Complaints", "Crashes / fires", "Top problem area", "Best overall rating", "Combined MPG", "Fuel cost / yr"],
-        res.rows.map((r) =>
-          r.ok
-            ? [
-                this.vehicleLabel(r.vehicle),
-                CONCERN_LABELS[r.concernLevel],
-                `${r.totalRecalls} (${r.hardwareRecalls})`,
-                FORMAT_INT.format(r.totalComplaints),
-                `${r.crashes} / ${r.fires}`,
-                r.topComplaintArea || "—",
-                r.bestOverallSafety ? this.stars(r.bestOverallSafety) : "Not rated",
-                range(r.combinedMpg),
-                range(r.annualFuelCostUsd, (x) => FORMAT_CURRENCY.format(x)),
-              ]
-            : [this.vehicleLabel(r.vehicle), `Failed: ${r.reason}`, "", "", "", "", "", "", ""]
-        )
-      ),
-      this.node("p", "muted", res.note)
+      wrap,
+      this.node("p", "muted", res.rows.some((r) => r.combinedMpgEstimate) ? `${res.note} est.: estimate from EPA lab tests, because EPA's live record gave no mpg.` : res.note)
     );
   }
 

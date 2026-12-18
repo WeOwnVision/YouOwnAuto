@@ -78,15 +78,56 @@ function purchaseAmount(match) {
   return /[1-9]/.test(match[1]) && (!!match[2] || !/^(?:19|20)\d{2}$/.test(match[1]));
 }
 
-function hasBudget(text) {
+function prices(text) {
   // Evaluate each amount separately so a fuel expense can coexist with a car price.
   function isPrice(match) {
     const before=text.slice(0,match.index).split(clauseBreak).at(-1);
     const rest=text.slice(match.index+match[0].length);
     return !nonPriceUnit.test(rest) && !runningCost.test(before+" "+rest.split(clauseBreak,1)[0]);
   }
-  return [...text.matchAll(currency)].some(isPrice) || [...text.matchAll(budgetCue)].some(match=>
-    purchaseAmount(match) && !/^\w/.test(text.slice(match.index+match[0].length)) && isPrice(match));
+  return [...[...text.matchAll(currency)].filter(isPrice),...[...text.matchAll(budgetCue)].filter(match=>
+    purchaseAmount(match) && !/^\w/.test(text.slice(match.index+match[0].length)) && isPrice(match))].map(match=>match[0]);
+}
+const hasBudget=text=>prices(text).length>0;
+
+const styles=[["SUV",/\b(?:suvs?|crossovers?)\b/],["PICKUP",/\b(?:pick-?ups?|trucks?)\b/],["MINIVAN",/\bmini-?vans?\b/],["SEDAN",/\bsedans?\b/],
+  ["HATCHBACK",/\bhatch(?:back)?s?\b/],["WAGON",/\b(?:station )?wagons?\b/],["CONVERTIBLE",/\b(?:convertibles?|cabrio\w*)\b/],["COUPE",/\b(?:coupes?|sports? cars?)\b/]];
+const fuels=[["Plug-in hybrid",/\b(?:plug-?in|phev)\b/],["Hybrid",/\bhybrids?\b/],["Electric",/\b(?:electric (?:cars?|vehicles?|suvs?)|evs?|fully electric)\b/]];
+const unwanted=/\b(?:no|not|without|except|don['’]t (?:want|like|need)|avoid)\s+(?:an?\s+|any\s+)?(?:\w+\s+(?:or|and)\s+)?[\w-]+/g;
+const noHybrid=/\b(?:no|not|without|avoid|don['’]t (?:want|like))\s+(?:an?\s+|any\s+)?(?:\w+\s+(?:or|and)\s+)?hybrids?\b/;
+const otherMarket=/[€£₺]|\b(?:tl|lira|euros?|eur|gbp|pounds sterling|turkiye|turkey|turkiye'de|germany|uk|europe)\b/;
+const economy=/\b(?:mpg|fuel|gas|gasoline|economical|efficien\w*|commut\w*|yakit\w*)\b/;
+const trust=/\b(?:reliab\w*|dependab\w*|trouble|problems?|recalls?|complaints?|breaks? down|sorunsuz|guvenilir\w*)\b/;
+
+/**
+ * What the buyer asked for, as arguments of website_match_models. Read from their words by code:
+ * the search runs before the chat model answers. Null for another market: the sample listings are US cars.
+ */
+export function shoppingNeeds({message,history=[],preferences}) {
+  const said=[...history.filter(t=>t.role==="user" && t.check!==true).map(t=>t.content),message].map(t=>fold(t).replace(/(\d),(?=\d{3}\b)/g,"$1")).reverse();
+  if (said.some(t=>otherMarket.test(t))) return null;
+  const prefs=sellerPreferences(preferences);
+  // The newest message that says something about it counts.
+  const latest=list=>{
+    for (const text of said.map(t=>t.replace(unwanted," "))) {
+      const hits=list.filter(([,words])=>words.test(text));
+      if (hits.length) return hits[0][0]==="Plug-in hybrid" || hits.length===1?hits[0][0]:null;
+    }
+    return null;
+  };
+  const dollars=text=>Math.max(0,...prices(text).map(p=>{
+    const m=p.match(/(\d+(?:\.\d+)?)\s*(k|bin)?\b/);
+    return m?Number(m[1])*(m[2]?1000:1):0;
+  }).filter(n=>n>=1000 && n<1e6));
+  const maxPrice=Math.round(dollars(said[0]) || prefs.maxUsd || said.map(dollars).find(Boolean) || 0);
+  const bodyStyle=latest(styles);
+  // "No hybrid" leaves gasoline cars.
+  const fuel=latest(fuels) || (said.some(t=>noHybrid.test(t))?"Gasoline":null);
+  const awd=prefs.requireAwd || said.some(t=>awdNeed.test(t));
+  const cares=words=>said.some(t=>words.test(t));
+  const priority=[cares(economy)?"fuel":"",cares(trust)?"reliability":""].filter(Boolean).join("_and_");
+  return {...(bodyStyle?{bodyStyle}:{}),...(maxPrice?{maxPrice}:{}),...(awd?{drivetrain:bodyStyle==="PICKUP"?"4WD":"AWD"}:{}),
+    ...(fuel?{fuel}:{}),...(priority?{priority}:{})};
 }
 
 // Needs come from the buyer. A bare amount is meaningful after a budget question.
@@ -129,7 +170,13 @@ const vehicleObject=/\b(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?|mode
 const suggestNow=new RegExp("(?:^|[,!.?]\\s*|\\b(?:so|then|(?:can|could|would) you)\\s+)(?:(?:please|just|simdi|sadece|bana|peki|hadi|ne|hangisini)\\s+)*"+suggest+"(?:\\s+(?:now|please|one|two|three|something|lutfen|misin|artik))*[?!. ]*$");
 const skipQuestions=/\b(?:soru sorma|no questions)\b|\b(?:don['’]t|do not) ask(?: me)?(?: any (?:more )?questions)?[.!? ]*$/;
 
-export function guidePlan({message,history=[],preferences,evidence}) {
+export function guidePlan(input) {
+  const plan=basicPlan(input);
+  // With a public record at hand, a question about it is answered, not met with another question.
+  return input.records?.length && plan!=="recommend"?"answer":plan;
+}
+
+function basicPlan({message,history=[],preferences,evidence}) {
   const text=fold(message.trim());
   if (!text || noRecommendations.test(text)) return "answer";
   const accessory=text.search(nonVehicle);
@@ -155,6 +202,7 @@ export function wantsCars(message,history=[],preferences) {
 
 export function conversationReply(input,reply) {
   const plan=guidePlan(input);
+  if (plan==="answer" && input.records?.length) return {...reply,cars:[],followUp:""};
   if (plan==="answer" && reply.cars.length) {
     const proposesCars=/\b(?:recommend|suggest|pick|consider|shortlist|these (?:cars|options))\b/i.test(reply.message);
     const message=clean(input.evidence,420) || (proposesCars?"I can help explain a vehicle detail or check.":reply.message);
@@ -189,7 +237,37 @@ export function sellerPreferences(value) {
     requireAwd:value?.requireAwd===true};
 }
 
-export function guideMessages({history=[],message,memory,context,evidence,catalog,preferences,retryShortlist,previousReply}={}) {
+// The hosted route gets this from a browser, so only known fields of known types pass.
+const amount=value=>Number.isFinite(value) && value>=0 && value<1e7?value:null;
+const range=value=>amount(value?.min)!==null && amount(value?.max)!==null?{min:value.min,max:value.max}:null;
+function publicRecords(records) {
+  if (!Array.isArray(records)) return [];
+  return records.slice(0,4).map(r=>({
+    vehicle:[amount(r?.year),clean(r?.make,42),clean(r?.model,64)].filter(Boolean).join(" "),
+    yearAssumed:r?.assumed===true,
+    source:r?.source==="live"?"NHTSA and EPA, read live":r?.source==="saved"?"NHTSA counts of "+clean(r.asOf,10):"no record found",
+    ...(r?.source==="live" || r?.source==="saved"?{recalls:amount(r.recalls),doNotDriveOrParkOutsideRecalls:amount(r.urgentRecalls),
+      ownerComplaints:amount(r.complaints),complaintsWithCrash:amount(r.crashes),complaintsWithFire:amount(r.fires)}:{}),
+    ...(r?.source==="live"?{topComplaintAreas:(Array.isArray(r.topProblems)?r.topProblems:[]).slice(0,3).map(t=>clean(t,80)),
+      recallSummaries:(Array.isArray(r.recallSummaries)?r.recallSummaries:[]).slice(0,4).map(t=>clean(t,240)),
+      crashTestStarsOf5:amount(r.crashRating),horsepower:range(r.horsepower)}:{}),
+    combinedMpg:range(r?.mpg),
+    ...(range(r?.mpg) && r.mpgEstimated===true?{combinedMpgIsEstimate:"from EPA lab tests, EPA's live record gave none"}:{})
+  }));
+}
+
+// What website_match_models found for this buyer.
+function siteSearch(search) {
+  if (!Array.isArray(search?.models)) return null;
+  const {needs={}}=search;
+  return {needs:{bodyStyle:clean(needs.bodyStyle,12),maxPriceUsd:amount(needs.maxPrice),drivetrain:clean(needs.drivetrain,4),fuel:clean(needs.fuel,16),priority:clean(needs.priority,20)},
+    models:search.models.slice(0,12).map(m=>({make:clean(m?.make,42),model:clean(m?.model,64),sampleListings:amount(m?.listings),
+      bestCar:{year:amount(m?.pick?.year),priceUsd:amount(m?.pick?.price),miles:amount(m?.pick?.mileage),drivetrain:clean(m?.pick?.claimedDrivetrain,4),
+        fuel:clean(m?.pick?.fuel,16),mpgEstimate:amount(m?.pick?.mpg),damage:clean(m?.pick?.damage,10)},
+      nhtsa:m?.nhtsa?{recalls:amount(m.nhtsa.recalls),doNotDriveOrParkOutsideRecalls:amount(m.nhtsa.doNotDriveOrParkOutside),ownerComplaints:amount(m.nhtsa.ownerComplaints)}:null}))};
+}
+
+export function guideMessages({history=[],message,memory,context,evidence,catalog,preferences,retryShortlist,previousReply,records,search}={}) {
   if (typeof message!=="string" || message.length>1600 || (!message.trim() && !clean(evidence,420)) ||
       !Array.isArray(history) || history.length>12 ||
       history.some(h=>!["user","assistant"].includes(h?.role) || typeof h.content!=="string" || h.content.length>1400))
@@ -198,9 +276,13 @@ export function guideMessages({history=[],message,memory,context,evidence,catalo
   facts.previousPreferences=sellerPreferences(preferences);
   facts.usCatalogDate=clean(catalog,24);
   facts.referenceListings=referenceListings(message,history,facts.previousPreferences);
+  const known=publicRecords(records);
+  if (known.length) facts.publicRecords=known;
+  const found=siteSearch(search);
+  if (found) facts.siteSearch=found;
   const sample=/^Sample /i.test(facts.checkResult);
   const scope=sample?"\nThis is a fictional example. Start with 'No real VIN record was checked.' Discuss the example conditionally and relate it to the buyer's priorities.":"";
-  const plan=guidePlan({message,history,preferences,evidence:facts.checkResult});
+  const plan=guidePlan({message,history,preferences,evidence:facts.checkResult,records:known});
   const requirement=plan==="recommend"
     ?"\nRecommend now. The cars array must contain specific makes and models with fit and tradeoff. Give two choices unless the buyer asked for a different number. Do not ask another question. Leave followUp empty."
     :plan==="clarify"
@@ -208,12 +290,14 @@ export function guideMessages({history=[],message,memory,context,evidence,catalo
       :plan==="continue"
         ?"\nAnswer the follow-up using the existing shortlist. Revise the cards if the buyer's needs have changed."
         :"\nAddress the current question or check directly. Return cars: [] and an empty followUp.";
+  const onRecord=known.length?"\npublicRecords is what the site just read from NHTSA and EPA for this question. Answer from it: name what decides the question and quote its numbers exactly. Add no recall, complaint, rating or mpg figure of your own. A null means not on record, not zero. If combinedMpgIsEstimate is present, call that mpg an estimate. Counts cover every US car of that model year, and popular models collect more. A card under your message shows all the numbers, so do not list them. If yearAssumed is true, say which year you looked at because the buyer gave none.":"";
+  const onSearch=found && (plan==="recommend" || plan==="continue")?"\nsiteSearch.models is what the site just found for this buyer: every model has real sample-listing data, an mpg estimate from EPA lab tests and NHTSA counts. Choose every car from siteSearch.models, with its exact make and model and bestCar.year, unless it is already on the shortlist or the buyer named another model. Decide with these facts and your knowledge of space, comfort and use. In fit, name the one or two figures that decided it (mpg, price or miles) exactly as given. Describe recalls and complaints in words only: the page shows the checked counts under your answer, and popular models collect more. Never give an mpg, price or mileage that is not in siteSearch. Choose an Electric bestCar only if the buyer wants one or can charge at home. Call the cars sample listings. If models is empty, say that no sample listing fits all the needs and which need to relax.":"";
   const repair=plan==="recommend" && retryShortlist===true?"\nThe previous response had no usable cards. Fill every field in each car.":"";
   const previous=clean(previousReply,1400);
   if (previous) facts.previousReply=previous;
   const language=previous?"\nYour previous reply was not in English. Rewrite the same reply in English.":"\nAlways reply in English.";
   return [
-    {role:"system",content:instructions+scope+requirement+repair+language},
+    {role:"system",content:instructions+scope+requirement+onRecord+onSearch+repair+language},
     ...history.map(({role,content})=>({role,content:mask(content)})),
     {role:"user",content:JSON.stringify({message:mask(message.trim()),...facts,replyLanguage:"English"})}
   ];
@@ -318,7 +402,7 @@ function replyLooksEnglish({message,followUp,cars}) {
   return fields.every(text=>!text || looksEnglish(text,vehicleWords));
 }
 
-export async function askGuide({model:choice,openRouterModel,custom,history,message,evidence,context,catalog,memory,preferences},config,key) {
+export async function askGuide({model:choice,openRouterModel,custom,history,message,evidence,context,catalog,memory,preferences,records,search},config,key) {
   const provider=choice==="custom"?validateProvider(custom,normalizeKey(key)):null;
   const other=choice==="openrouter-other";
   const hosted=!other && !provider && config?.chat;
@@ -329,7 +413,7 @@ export async function askGuide({model:choice,openRouterModel,custom,history,mess
     :providerConnection(provider?.baseUrl ?? providers.openrouter.baseUrl,token);
   if (other && isKeyModel(model,token)) throw Error("Check the OpenRouter model ID.");
   if (other) await checkOpenRouterModel(model);
-  const input={message,evidence,context,catalog,memory,preferences:preferences===undefined?undefined:sellerPreferences(preferences),history:Array.isArray(history)?history.map(turn=>turn && ({
+  const input={message,evidence,context,catalog,memory,...(records?.length?{records}:{}),...(search?{search}:{}),preferences:preferences===undefined?undefined:sellerPreferences(preferences),history:Array.isArray(history)?history.map(turn=>turn && ({
     role:turn.role,content:turn.content,check:turn.check===true || undefined,
     hasCars:hasCards(turn) || (turn.hasCars===false?false:undefined),
     clarification:typeof turn.clarification==="boolean"?turn.clarification:undefined

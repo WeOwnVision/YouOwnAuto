@@ -3,7 +3,8 @@
 // the agent delegates them cross-origin to the YourOwnAuto NHTSA Audit Node via links.json.
 import { App } from "./script.js";
 import { VehicleResearch } from "./lib/vehicle-research.js";
-import { BODY_STYLES, DRIVETRAINS, FUELS, SORTS, getListing, searchListings } from "./listing-search.js";
+import { BODY_STYLES, DRIVETRAINS, FUELS, PRIORITIES, SORTS, getListing, searchListings, matchModels } from "./listing-search.js";
+import { loadRecords } from "./nhtsa-record.js";
 
 // The sample listings are generated on first use, not on page load (about 9,000 cars).
 const sampleCars = () => import("./buyer/demo.js").then((m) => m.buyerCars);
@@ -78,7 +79,7 @@ class ResearchActions {
     actions.register({
       name: "research_model",
       description:
-        "Research one model year and show it on the page: recalls, owner complaints, crash-test ratings, EPA MPG and fuel cost, a concern level, and vehicle specifications (specs): engine, horsepower, transmission, drive, fuel, EPA class, electric range, length, width, height, wheelbase, curb weight and safety equipment. Use it for any question about a model year's specs or horsepower.",
+        "Research one model year and show it on the page: recalls, owner complaints, crash-test ratings, EPA MPG and fuel cost, a concern level, and vehicle specifications (specs): engine, horsepower, transmission, drive, fuel, EPA class, electric range, length, width, height, wheelbase, curb weight and safety equipment. Use it for any question about a model year's specs or horsepower. combinedMpgEstimate appears only when EPA's live record gave no mpg: an estimate from EPA lab tests.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -86,9 +87,11 @@ class ResearchActions {
         required: ["make", "model", "year"],
         properties: MODEL_YEAR,
       },
-      execute: wrapAction("website_research_model", async (args) =>
-        VehicleResearch.compactReport(await App.page.researchModel(args, true))
-      ),
+      execute: wrapAction("website_research_model", async (args) => {
+        const report = await App.page.researchModel(args, true);
+        const compact = VehicleResearch.compactReport(report);
+        return report.fuelEstimate ? { ...compact, combinedMpgEstimate: report.fuelEstimate } : compact;
+      }),
     });
 
     actions.register({
@@ -130,7 +133,7 @@ class ResearchActions {
 
     actions.register({
       name: "compare_models",
-      description: "Compare 2 to 4 model years side by side on recalls, complaints, crash ratings, MPG and fuel cost.",
+      description: "Compare 2 to 4 model years side by side on recalls, complaints, crash ratings, MPG and fuel cost. combinedMpgEstimate appears only when EPA's live record gave no mpg: an estimate from EPA lab tests.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -146,6 +149,28 @@ class ResearchActions {
         },
       },
       execute: wrapAction("website_compare_models", (args) => App.page.compareModels(args, true)),
+    });
+
+    actions.register({
+      name: "match_models",
+      description:
+        "Start here to recommend cars: the models with SYNTHETIC sample listings that fit the buyer's needs, each with the one car to look at first, its mpg (EPA lab estimate) and NHTSA recalls and owner complaints of its model year.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          bodyStyle: { type: "string", enum: BODY_STYLES },
+          maxPrice: { type: "integer", minimum: 0, description: "USD." },
+          drivetrain: { type: "string", enum: DRIVETRAINS },
+          fuel: { type: "string", enum: FUELS },
+          minMpg: { type: "integer", minimum: 1, maximum: 150 },
+          minYear: { type: "integer", minimum: 2000, maximum: 2026 },
+          priority: { type: "string", enum: PRIORITIES, description: "fuel: best mpg first. reliability: few owner complaints for how common the model is." },
+          limit: { type: "integer", minimum: 1, maximum: 20, description: "Default 12." },
+        },
+      },
+      execute: wrapAction("website_match_models", async (args) => matchModels(args, await sampleCars(), await loadRecords())),
     });
 
     actions.register({
@@ -171,12 +196,12 @@ class ResearchActions {
           fuel: { type: "string", enum: FUELS },
           maxDamage: { type: "string", enum: ["none", "minor", "moderate", "major"], description: "Worst damage record allowed." },
           state: { type: "string", minLength: 2, maxLength: 2, description: "US state code, e.g. OH." },
-          sort: { type: "string", enum: SORTS, description: "Default price_asc. recommended: newer, fewer miles and less damage first. mpg_desc: best fuel economy first." },
+          sort: { type: "string", enum: SORTS, description: "Default price_asc. recommended: newer, fewer miles and less damage first; also returns pick, the one listing to look at first, weighing year, mileage, damage, price, mpg and the model year's NHTSA record, with reasons. mpg_desc: best fuel economy first." },
           limit: { type: "integer", minimum: 1, maximum: 20, description: "Default 8." },
           offset: { type: "integer", minimum: 0, description: "For the next page." },
         },
       },
-      execute: wrapAction("website_search_listings", async (args) => searchListings(args, await sampleCars())),
+      execute: wrapAction("website_search_listings", async (args) => searchListings(args, await sampleCars(), await loadRecords())),
     });
 
     actions.register({

@@ -30,6 +30,7 @@
   --radius: 8px;
   --agent-w: 420px;
   --topbar-h: 56px;
+  --guide-dock: clamp(380px, 31vw, 460px); /* width of the open Guide on wide screens */
 
   /* Older names used by page scripts and the hero */
   --bg: var(--canvas);
@@ -46,8 +47,8 @@ h3, h4 { font-family: var(--font-sans); }
 a { color: var(--ink); text-underline-offset: 3px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 .container { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
-.num, .year-chip, #compare-count, #models-count, .model-card-meta, .specs-list dd, .model-meta { font-variant-numeric: tabular-nums; }
-.data-table td.num, .year-chip, #compare-count, #models-count, .model-card-meta, .recall-item strong { font-family: var(--font-mono); font-size: 12.5px; }
+.num, .year-chip, #models-count, .model-card-meta, .model-meta { font-variant-numeric: tabular-nums; }
+.data-table td.num, .year-chip, #models-count, .model-card-meta { font-family: var(--font-mono); font-size: 12.5px; }
 
 /* ---------------------------------------------------------------- Top bar (dark) */
 .topbar { position: sticky; top: 0; z-index: 100; height: var(--topbar-h); background: var(--obsidian); color: var(--on-dark); border-bottom: 1px solid var(--slate-line); }
@@ -110,7 +111,6 @@ input[type="text"], input[type="search"], input[type="number"], select {
   padding: 9px 12px;
 }
 input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-#brand-search { min-width: 220px; }
 
 /* Buttons: copper = primary decision, obsidian = secondary, hairline = tertiary */
 .btn-primary { background: var(--accent); color: #ffffff; border: 0; border-radius: 6px; padding: 10px 16px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: background-color 0.15s ease; }
@@ -127,63 +127,48 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .btn-link:hover { color: var(--ink); }
 .chip-btn { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
 .chip-btn:hover { border-color: var(--ink); }
-.chips-label { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
-.demo-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 
-/* ---------------------------------------------------------------- Brand picker */
-.brand-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
-.brand-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 104px; padding: 14px 8px; background: var(--surface); border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); cursor: pointer; color: var(--ink); font: inherit; transition: background-color 0.15s ease; }
-.brand-tile:hover { background: var(--canvas); }
-.brand-tile[aria-pressed="true"] { background: var(--canvas); box-shadow: inset 0 -2px 0 var(--ink); }
 .brand-logo { width: 34px; height: 34px; object-fit: contain; }
 .brand-initials { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
-.brand-name { font-size: 13px; text-align: center; }
 
-/* Model / year picker */
-.picker-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.picker-brand { margin: 0 8px 0 0; color: var(--ink-2); }
-.picker-brand strong { color: var(--ink); }
-.picker-row select { min-width: 180px; }
-
-/* ---------------------------------------------------------------- Workspace */
-.workspace-layout { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr); gap: 20px; align-items: start; margin-bottom: 20px; }
-.side-col { display: flex; flex-direction: column; gap: 20px; }
-.report-card { min-height: 220px; }
-.open-bar { display: flex; flex-direction: column; gap: 10px; }
-.open-bar input[type="text"] { width: 100%; }
-.compare-list { list-style: none; padding: 0; margin: 8px 0; font-size: 13px; }
+/* ---------------------------------------------------------------- Check a car (home page) */
+.check { margin: 40px 0 28px; }
+.check h2 { margin: 0 0 6px; font-size: 30px; }
+.check-intro { margin: 0 0 18px; color: var(--ink-2); }
+.check-form { display: flex; gap: 10px; }
+.check-form input[type="text"] { flex: 1; min-width: 0; font-size: 16px; padding: 13px 16px; border-radius: var(--radius); }
+.check-form .btn-primary { font-size: 15px; padding: 0 26px; border-radius: var(--radius); }
+.check-tries { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.car-card { display: flex; flex-wrap: wrap; gap: 24px; }
+.car-card-photo { flex: 1 1 260px; max-width: 380px; margin: 0; align-self: flex-start; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--canvas); }
+.car-card-photo .photo-credit { white-space: normal; background: var(--surface); }
+.car-card-info { flex: 2 1 300px; min-width: 0; container-type: inline-size; }
+.car-card-info > .muted { margin-top: 14px; }
+.car-card-vin { margin: 0 0 10px; font-weight: 500; }
+.car-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+@container (min-width: 600px) { .car-facts { grid-template-columns: repeat(4, 1fr); } }
+.car-facts > div { background: var(--surface); padding: 12px 14px; }
+.car-facts dt { font-size: 12.5px; color: var(--ink-2); }
+.car-facts dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.car-facts small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink-2); }
+.car-facts .is-alert dd, .car-facts .is-alert small { color: var(--risk); }
+.car-card-listings { align-self: center; margin-left: 6px; font-size: 13px; }
+.compare-list { list-style: none; padding: 0; margin: 0 0 12px; font-size: 14px; }
 .compare-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
-#compare-results:has(#compare-table:empty) { display: none; }
+.compare-cars th[scope="col"] { font-size: 14px; font-weight: 600; white-space: normal; }
+.compare-cars td { font-size: 14px; font-weight: 500; min-width: 120px; }
+#compare-table .muted { margin-top: 12px; }
+#compare-section .feedback-line:empty { display: none; }
 
 /* ---------------------------------------------------------------- Report */
-.report-section { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
-.report-section h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); font-weight: 600; }
-.report-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
-/* Concern: typography and a thin rule, no coloured fill */
-.concern { background: var(--surface); border: 1px solid var(--line); border-left: 2px solid var(--ink); border-radius: 0 var(--radius) var(--radius) 0; padding: 14px 16px; margin-top: 4px; }
-.concern-level { margin: 0 0 6px; font-family: var(--font-display); font-weight: 600; font-size: 20px; }
-.concern-flags { margin: 6px 0; padding-left: 18px; font-size: 14px; }
-.concern-note { margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
-.concern-low { border-left-color: var(--ok); }
-.concern-low .concern-level { color: var(--ok); }
-.concern-low .concern-level::before { content: "✓ "; }
-.concern-moderate, .concern-high { border-left-color: var(--risk); }
-.concern-moderate .concern-level, .concern-high .concern-level { color: var(--risk); }
+.report-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
 .table-wrap { overflow-x: auto; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .data-table th, .data-table td { text-align: left; padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .data-table th { font-weight: 500; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
-.recall-list { list-style: none; padding: 0; margin: 8px 0 0; }
-.recall-item { padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-.recall-item p { margin: 4px 0 0; color: var(--ink-2); }
-.samples, .sources { margin-top: 14px; font-size: 13px; }
-.samples summary, .sources summary { cursor: pointer; font-weight: 600; }
-.sources ul { padding-left: 18px; overflow-wrap: anywhere; color: var(--ink-2); }
-.warnings { border-left: 2px solid var(--risk); padding: 6px 8px 6px 28px; font-size: 13px; color: var(--ink); margin: 14px 0 0; }
 .alert-line { color: var(--risk); border: 1px solid var(--risk); border-radius: 6px; padding: 8px 10px; font-size: 13px; margin: 6px 0; }
-.telemetry-line { font-size: 13px; color: var(--ink); margin: 8px 0 0; }
 
 /* Seller-claim verdicts: text + icon */
 .verdict-badge { display: inline-block; margin: 0 0 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
@@ -197,22 +182,9 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .diff-verified { color: var(--ok); }
 .diff-unverified { color: var(--ink-2); }
 
-/* Vehicle specifications */
-.specs-section .specs-subhead { margin: 18px 0 6px; font-size: 12px; font-weight: 600; color: var(--ink); }
-.specs-section .data-table td:first-child { font-weight: 500; }
-.specs-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; font-size: 14px; }
-.specs-list dt { color: var(--ink-2); }
-.specs-list dd { margin: 0; font-weight: 500; }
-.specs-note { font-size: 12px; margin: 10px 0 0; }
-.specs-borrowed { margin: 0 0 10px; padding-left: 10px; border-left: 2px solid var(--ink); font-size: 13px; color: var(--ink); }
-
-.report-photo { margin: 0 0 18px; max-width: 460px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
-.report-photo .photo-credit { white-space: normal; }
 .model-page-cta { margin: 0 0 18px; padding: 12px 14px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; font-size: 14px; }
 .model-page-cta a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .model-page-cta a:hover { color: var(--accent-hover); text-decoration: underline; }
-.report-photo-more { display: block; padding: 8px 10px 10px; font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
-.report-photo-more:hover { color: var(--accent-hover); text-decoration: underline; }
 
 /* ---------------------------------------------------------------- All models */
 #view-models { margin-bottom: 20px; }
@@ -270,7 +242,6 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .model-years { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
 .year-chip { padding: 4px 10px; }
 .year-chip[aria-pressed="true"] { background: var(--ink); color: #ffffff; border-color: var(--ink); }
-.model-page #report-section { margin-bottom: 20px; }
 
 /* ---------------------------------------------------------------- Footer */
 .site-footer { margin-top: 48px; padding: 24px 28px 40px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
@@ -392,8 +363,7 @@ body > dialog button { margin-right: 8px; }
 @media (max-width: 1000px) {
   .shell, .shell:has(> .agent-panel) { grid-template-columns: minmax(0, 1fr); }
   .agent-panel { position: static; height: auto; border-left: 0; border-top: 1px solid var(--slate-line); }
-  .workspace-layout, .model-hero { grid-template-columns: minmax(0, 1fr); }
-  .picker-row select { flex: 1 1 160px; max-width: 100%; }
+  .model-hero { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   .topbar-inner .model-back { display: none; }
@@ -409,7 +379,9 @@ body > dialog button { margin-right: 8px; }
   .assistant-review dd { margin-bottom: 8px; }
 }
 @media (max-width: 460px) {
-  .specs-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; overflow-wrap: anywhere; }
+  .check h2 { font-size: 25px; }
+  .compare-cars th, .compare-cars th[scope="col"], .compare-cars td { white-space: normal; min-width: 88px; font-size: 13px; overflow-wrap: anywhere; }
+  .compare-cars th[scope="row"] { min-width: 84px; }
   .topbar .topbar-inner { gap: 8px; padding: 0 10px; }
   .site-nav { gap: 0; }
   .site-nav a { font-size: 12px; white-space: nowrap; padding: 6px 5px; }

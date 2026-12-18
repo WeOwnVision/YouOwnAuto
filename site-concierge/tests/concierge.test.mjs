@@ -118,7 +118,7 @@ test("concierge agentTools fit CALL_BUDGET and omit local audit_vin_live so part
   assert.equal(byName.has("audit_vin_live"), false);
   assert.deepEqual(
     loaded.manifest.actions.agentTools,
-    ["get_site_state", "list_models", "search_models", "research_model", "get_model_photos", "open_model_page", "compare_models", "search_listings", "get_listing", "manage_compare", "inspect_peer_agent"]
+    ["get_site_state", "list_models", "search_models", "research_model", "get_model_photos", "open_model_page", "compare_models", "match_models", "search_listings", "get_listing", "manage_compare", "inspect_peer_agent"]
   );
   for (const name of loaded.manifest.actions.agentTools) {
     assert.ok(byName.has(name), `Missing action ${name}`);
@@ -142,7 +142,7 @@ test("concierge agentTools fit CALL_BUDGET and omit local audit_vin_live so part
   }
 });
 
-test("brand grid shows a logo file or initials for every brand", async () => {
+test("every brand has a logo file or initials", async () => {
   for (const b of BRANDS) {
     if (b.logoUrl) {
       await access(new URL(`../${b.logoUrl.replace(/^\.\//, "")}`, import.meta.url));
@@ -150,13 +150,8 @@ test("brand grid shows a logo file or initials for every brand", async () => {
       assert.match(b.initials, /^[A-Z]{2,3}$/, `${b.name} needs initials`);
     }
   }
-  App.page.renderBrandGrid();
-  const grid = document.getElementById("brand-grid");
-  assert.equal(grid.children.length, BRANDS.length);
-  const mercedes = grid.children.find((t) => t.getAttribute("data-make") === "MERCEDES-BENZ");
-  assert.ok(mercedes.children.some((c) => c.className === "brand-initials"));
-  const toyota = grid.children.find((t) => t.getAttribute("data-make") === "TOYOTA");
-  assert.ok(toyota.children.some((c) => c.className === "brand-logo"));
+  assert.ok(App.page.brandBadge("MERCEDES-BENZ", "x").children.some((c) => c.className === "brand-initials"));
+  assert.ok(App.page.brandBadge("TOYOTA", "x").children.some((c) => c.className === "brand-logo"));
 });
 
 test("catalog lists light vehicles only, with exact years", async () => {
@@ -174,10 +169,6 @@ test("catalog lists light vehicles only, with exact years", async () => {
   assert.deepEqual(years.years, [2019, 2018, 2017]);
   const missing = await App.page.listYears({ make: "Honda", model: "Pilot" });
   assert.equal(missing.ok, false);
-
-  const modelSelect = document.getElementById("model-select");
-  assert.equal(modelSelect.disabled, false);
-  assert.equal(modelSelect.children.length, 3);
 });
 
 test("bundled catalog searches every brand by name, body type and year", async () => {
@@ -317,12 +308,21 @@ test("All models page filters cards, credits photos and opens a report", async (
   assert.equal(App.page.view, "research");
   assert.equal(document.getElementById("view-models").hidden, true);
   assert.equal(document.getElementById("report-heading").textContent, "2018 Honda CR-V");
-  const firstBlock = document.getElementById("report-body").children[0];
-  assert.equal(firstBlock.className, "report-photo");
-  const caption = firstBlock.children[1].children;
-  assert.ok(caption.some((c) => typeof c === "string" && /may not match 2018/.test(c)));
-  assert.match(textOf(firstBlock), /Jane Doe/);
-  assert.equal(firstBlock.children.at(-1).href, "./model.html?make=HONDA&model=CR-V&year=2018");
+  assert.equal(document.getElementById("report-section").hidden, false);
+  const card = document.getElementById("report-body").children[0];
+  assert.equal(card.className, "car-card");
+  const hrefs = [];
+  (function walk(n) { if (n?.href) hrefs.push(n.href); (n?.children || []).forEach(walk); })(card);
+  assert.ok(hrefs.includes("./model.html?make=HONDA&model=CR-V&year=2018"), "the full report is the model page");
+  // A 2018 gets a photo of its own generation; a year with none nearby says the photo may be of another.
+  const near = await App.page.carPhoto({ make: "HONDA", model: "CR-V", year: 2018 });
+  assert.equal(near.near, true);
+  assert.doesNotMatch(near.fileUrl, /i-VTEC/, "not the older generation other markets still sold");
+  assert.ok(near.author && near.license && near.fileUrl);
+  App.page.yearPhotos = Promise.resolve(null);
+  const other = await App.page.carPhoto({ make: "HONDA", model: "CR-V", year: 2018 });
+  assert.deepEqual([other.near, other.author], [false, "Jane Doe"]);
+  App.page.yearPhotos = undefined;
 
   App.page.modelsFilter = { query: "", make: "", type: "", year: "", status: "" };
   App.page.photos = null;
@@ -344,9 +344,12 @@ test("research_model merges NHTSA + EPA data, renders the report and stays small
   const heading = document.getElementById("report-heading");
   assert.equal(heading.textContent, "2018 Honda CR-V");
   const body = textOf(document.getElementById("report-body"));
-  assert.match(body, /18V268000/);
-  assert.match(body, /Low concern/);
-  assert.match(body, /\$1,650/);
+  assert.match(body, /Recalls/);
+  assert.match(body, /Owner complaints/);
+  assert.match(body, /5 of 5/);
+  assert.match(body, /29–30/);
+  assert.match(body, /Most complaints are about: engine/);
+  assert.match(body, /Full report/);
 
   const loaded = await loadNetwork();
   const reg = new ActionRegistry();
@@ -366,7 +369,7 @@ test("research_model merges NHTSA + EPA data, renders the report and stays small
   assert.ok(JSON.stringify(state).length < ACTION_RESULT_CAP);
 });
 
-test("reports carry a Vehicle specifications section (EPA powertrain, Canadian dimensions, NCAP equipment)", async () => {
+test("reports carry vehicle specifications (EPA powertrain, Canadian dimensions, NCAP equipment)", async () => {
   const report = await App.page.researchModel({ make: "Honda", model: "CR-V", year: 2018, refresh: true }, true);
   const specs = report.specs;
   assert.equal(specs.powertrains.length, 2);
@@ -380,19 +383,11 @@ test("reports carry a Vehicle specifications section (EPA powertrain, Canadian d
   assert.deepEqual(specs.dimensions.map((d) => d.description), ["CR-V 4DR AWD LX/EX", "CR-V 4DR FWD LX"]);
   assert.equal(specs.dimensions[0].curbWeightKg, 1564);
 
-  const section = document.getElementById("report-body").children.find((c) => /specs-section/.test(c.className));
-  assert.ok(section, "report shows Vehicle specifications");
-  const text = textOf(section);
-  assert.match(text, /Vehicle specifications/);
-  assert.match(text, /1\.5 L 4-cylinder turbo/);
-  assert.match(text, /459 cm · 180\.7 in/);
-  assert.match(text, /1,564 kg · 3,448 lb/);
-
   const compact = VehicleResearch.compactReport(report);
   assert.equal(compact.specs.dimensions[0].lengthCm, 459);
   assert.equal(compact.specs.powertrains[0].engine, "1.5 L 4-cylinder turbo");
 
-  // The VIN check shows the same section for its model year.
+  // The VIN check has the same data for its model year.
   const audit = await App.page.auditVinLive({ vin: "2HKRW1H50JH000001" }, false);
   assert.equal(audit.specs.dimensions.length, 2);
 });
@@ -478,6 +473,41 @@ test("VIN box decodes a VIN, checks listing claims and shows the result", async 
   assert.equal(audit.safetyRatings.description, "2018 Honda CR-V SUV FWD");
   assert.equal(audit.fuelEconomy.epaModel, "CR-V FWD");
   assert.match(document.getElementById("report-heading").textContent, /VIN 2HKRW1H50JH000001/);
+});
+
+test("the home page box understands models, comparisons and brands", async () => {
+  const { vehiclesIn } = await import("../buyer/model-records.js");
+  const cars = (text) => vehiclesIn(text).map((c) => `${c.year} ${c.model}${c.assumed ? "?" : ""}`);
+  assert.deepEqual(cars("cr-v 2019"), ["2019 CR-V"]);
+  assert.deepEqual(cars("escape 2019"), ["2019 Escape"]);
+  assert.deepEqual(cars("2020 RAV4 vs CR-V"), ["2020 RAV4", "2020 CR-V"]);
+  assert.deepEqual(cars("honda civic"), ["2022 Civic?"]);
+  assert.deepEqual(cars("Honda"), []);
+  assert.deepEqual(cars("hello"), []);
+
+  const input = document.getElementById("open-input");
+  input.value = "hello";
+  await App.page.handleOpenBarSubmit();
+  assert.match(document.getElementById("open-input-feedback").textContent, /not found/);
+  input.value = "Honda";
+  await App.page.handleOpenBarSubmit();
+  assert.deepEqual([App.page.view, App.page.modelsFilter.make], ["models", "HONDA"]);
+  App.page.openAllModels();
+  App.page.showView("research");
+
+  input.value = "2018 Honda CR-V vs 2018 Honda Civic";
+  await App.page.handleOpenBarSubmit();
+  assert.deepEqual(App.page.compareItems.map((c) => c.model), ["CR-V", "Civic"]);
+  assert.equal(document.getElementById("compare-section").hidden, false);
+  const table = textOf(document.getElementById("compare-table"));
+  assert.match(table, /2018 Honda CR-V/);
+  assert.match(table, /Owner complaints/);
+  App.page.manageCompare({ action: "clear" });
+  assert.equal(document.getElementById("compare-section").hidden, true);
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  for (const id of ["open-input-form", "open-input", "check-btn", "vin-photo-btn", "vin-photo-input", "open-input-feedback", "report-section", "report-body", "compare-section", "compare-list", "compare-run", "compare-clear", "compare-table"]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
 });
 
 test("kept listing functions still work when listings are added", async () => {

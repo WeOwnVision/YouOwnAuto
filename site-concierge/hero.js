@@ -25,6 +25,11 @@
  * When someone writes to the Guide, the Guide sends the message here (the window event
  * AGENT_INTENT_EVENT); segmentForText matches it to a body type by keywords, the agent turns the
  * carousel to it and marks its pill "Agent". Choosing a body type yourself clears the mark.
+ * When the Guide's reply suggests cars, AGENT_PICKS_EVENT brings them here: the agent turns to the
+ * car's body type, chooses its brand and opens its sample listings under the brands.
+ *
+ * The Listings page uses the same stage with data-showcase="listings" on the root: there a brand
+ * opens boxes with its sample listings of the body type in front instead of its models.
  */
 import { BRANDS } from "./data/brands.js";
 
@@ -35,6 +40,7 @@ import { BRANDS } from "./data/brands.js";
 /**
  * Body types on the podium. catalogType is the NHTSA vPIC vehicle type used to list a
  * brand's models: NHTSA does not split cars into sedans, sports cars and compacts.
+ * bodyStyles are the sample dealer's body styles, used on the Listings page.
  */
 export const SEGMENTS = [
   {
@@ -46,6 +52,7 @@ export const SEGMENTS = [
     image: "./assets/suv.webp",
     silhouette: "suv",
     catalogType: "mpv",
+    bodyStyles: ["SUV"],
     brands: [
       "Jeep", "Land Rover", "Rivian", "GMC", "Subaru", "Ford", "Toyota", "Volvo", "BMW", "Mercedes-Benz", "Audi",
       "Porsche", "Cadillac", "Lincoln", "Buick", "Chevrolet", "Honda", "Hyundai", "Kia", "Mazda", "Mitsubishi",
@@ -61,6 +68,7 @@ export const SEGMENTS = [
     image: "./assets/sedan.webp",
     silhouette: "sedan",
     catalogType: "car",
+    bodyStyles: ["SEDAN", "WAGON"],
     brands: [
       "Mercedes-Benz", "BMW", "Audi", "Toyota", "Honda", "Lexus", "Tesla", "Lucid", "Polestar", "Genesis", "Volvo",
       "Hyundai", "Kia", "Mazda", "Acura", "Infiniti", "Volkswagen", "Chrysler", "Cadillac", "Nissan", "Subaru",
@@ -76,6 +84,7 @@ export const SEGMENTS = [
     image: "./assets/spor.webp",
     silhouette: "sport",
     catalogType: "car",
+    bodyStyles: ["COUPE", "CONVERTIBLE"],
     brands: [
       "Porsche", "Maserati", "Alfa Romeo", "Jaguar", "Dodge", "Chevrolet", "Ford", "BMW", "Audi", "Mercedes-Benz",
       "Lexus", "Nissan", "Subaru", "Toyota", "Acura", "Tesla", "Polestar",
@@ -90,6 +99,7 @@ export const SEGMENTS = [
     image: "./assets/kompakt.webp",
     silhouette: "compact",
     catalogType: "car",
+    bodyStyles: ["HATCHBACK"],
     brands: [
       "MINI", "FIAT", "smart", "Volkswagen", "Honda", "Hyundai", "Kia", "Mazda", "Toyota", "Nissan", "Subaru",
       "Mitsubishi", "Chevrolet", "Ford", "Audi", "BMW", "Mercedes-Benz", "Volvo",
@@ -102,6 +112,9 @@ export const SEGMENTS = [
 
 /** The Guide sends each message the visitor writes as this window event ({ detail: { text } }). */
 export const AGENT_INTENT_EVENT = "yourownauto:agent-intent";
+
+/** The Guide sends the cars it suggested as this event ({ detail: { picks, index, show } }), see showPicks(). */
+export const AGENT_PICKS_EVENT = "yourownauto:agent-picks";
 
 /** Typing speed of the agent line, in milliseconds per character. */
 const TYPE_MS = 18;
@@ -122,6 +135,31 @@ export function segmentForText(text) {
     }
   });
   return best;
+}
+
+/** The first `limit` listings, best first, showing every model once before a second one of any model. */
+export function variedListings(sorted, limit = LISTING_BOXES) {
+  const seen = new Map();
+  return sorted
+    .map((car, order) => {
+      const round = seen.get(car.claimed.model) || 0;
+      seen.set(car.claimed.model, round + 1);
+      return { car, order, round };
+    })
+    .sort((a, b) => a.round - b.round || a.order - b.order)
+    .slice(0, limit)
+    .map((x) => x.car);
+}
+
+/** The listing search behind a car the Guide suggested: the same one it ran (sampleListings in buyer/networks.js). */
+export function pickSearch({ make, model, filters: { price, drive, year, fuel } = {} }) {
+  return {
+    make, model, maxDamage: "minor", sort: "recommended", limit: LISTING_BOXES,
+    ...(price ? { maxPrice: Number(price) } : {}),
+    ...(drive ? { drivetrain: drive } : {}),
+    ...(fuel ? { fuel } : {}),
+    ...(year ? { minYear: Number(year), maxYear: Number(year) } : {}),
+  };
 }
 
 /** Podium slot for a car `offset` places after the active one: 0 front, 2 right, 1 left, 3 far. */
@@ -168,6 +206,7 @@ const INTRO_MS = 1050;
 // Places the carousel turns while the cars come in. Under half a place, so the front car is the
 // largest one from the first frame and lands on the podium; more would show the previous car in front first.
 const INTRO_SPIN = 0.45;
+const LISTING_BOXES = 12; // sample listings a brand opens
 const IMAGE_WAIT_MS = 600; // longest wait for the front photo before the intro starts anyway
 
 const easeOutCubic = (t) => 1 - (1 - t) ** 3;
@@ -277,6 +316,7 @@ function silhouetteSvg(kind, uid) {
 export class HeroShowcase {
   constructor(root) {
     this.root = root;
+    this.forListings = root.dataset.showcase === "listings";
     this.stage = root.querySelector("#podium-stage");
     this.pills = root.querySelector("#segment-pills");
     this.brandList = root.querySelector("#hero-brand-list");
@@ -295,6 +335,9 @@ export class HeroShowcase {
     this.turned = false; // the visitor has turned the carousel
     this.query = "";
     this.selectedBrand = null;
+    this.agentBrand = null; // the brand of the agent's pick on show
+    this.pickToken = null; // the latest showPicks() call; cleared when the visitor chooses
+    this.listings = null; // Map: brand → its sample listings, on the Listings page once they load
     this.brandsByName = new Map(BRANDS.map((b) => [b.name.toLowerCase(), b]));
     this.cars = [];
     this.pillButtons = [];
@@ -311,6 +354,7 @@ export class HeroShowcase {
     this.measure();
     this.render();
     this.renderBrands();
+    if (this.forListings) void this.loadListings();
     this.bindStage();
     this.bindParallax();
     this.brandSearch?.addEventListener("input", () => {
@@ -328,6 +372,7 @@ export class HeroShowcase {
       this.render();
     });
     window.addEventListener(AGENT_INTENT_EVENT, (event) => this.agentSelect(event.detail?.text));
+    window.addEventListener(AGENT_PICKS_EVENT, ({ detail }) => void this.showPicks(detail?.picks, detail?.index, detail?.show));
     if (intro) void this.playIntro().then(() => setTimeout(() => this.say(), 500));
     else {
       this.settle(false);
@@ -336,10 +381,9 @@ export class HeroShowcase {
   }
 
   /** The agent types its line about the body type in front, quickly, one character at a time. */
-  say() {
+  say(line = this.segment.agentLine || "") {
     if (!this.agentText) return;
     clearTimeout(this.typing);
-    const line = this.segment.agentLine || "";
     if (this.reducedMotion) {
       this.agentText.textContent = line;
       this.agentLine.classList.remove("is-typing");
@@ -536,7 +580,7 @@ export class HeroShowcase {
     this.active = next;
     this.target += places;
     this.turned = true;
-    this.selectedBrand = null;
+    this.clearPick();
     this.place();
     this.renderBrands();
     this.turnTo(this.target, TURN_MS + (Math.abs(places) - 1) * TURN_STEP_MS);
@@ -606,8 +650,25 @@ export class HeroShowcase {
   // Brand showcase
   // -------------------------------------------------------------------------
 
+  /** Listings page: the dealer's cars are generated once, after the stage is on screen. */
+  async loadListings() {
+    const { buyerCars } = await import("./buyer/demo.js");
+    this.listings = Map.groupBy(buyerCars, (c) => c.claimed.make.toLowerCase());
+    this.renderBrands();
+  }
+
+  /** A brand's sample listings of the body type in front. */
+  listingsOf(brand) {
+    return (this.listings?.get(brand.name.toLowerCase()) || []).filter((c) => this.segment.bodyStyles.includes(c.bodyStyle));
+  }
+
   visibleBrands() {
-    return this.segment.brands
+    if (this.listings) {
+      return BRANDS.filter((b) => (!this.query || b.name.toLowerCase().includes(this.query)) && this.listingsOf(b).length)
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const names = new Set([...this.segment.brands, ...(this.agentBrand ? [this.agentBrand.name] : [])]);
+    return [...names]
       .map((name) => this.brandsByName.get(name.toLowerCase()))
       .filter((b) => b && (!this.query || b.name.toLowerCase().includes(this.query)))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -615,7 +676,7 @@ export class HeroShowcase {
 
   renderBrands() {
     const seg = this.segment;
-    if (this.brandHeading) this.brandHeading.textContent = `Brands with ${seg.label === "SUV" ? "SUVs" : `${seg.label.toLowerCase()} cars`}`;
+    if (this.brandHeading) this.brandHeading.textContent = this.forListings ? `${seg.label} listings by brand` : `Brands with ${seg.label === "SUV" ? "SUVs" : `${seg.label.toLowerCase()} cars`}`;
     const brands = this.visibleBrands();
     if (!brands.length) {
       const empty = document.createElement("p");
@@ -630,6 +691,7 @@ export class HeroShowcase {
           chip.className = "hero-brand";
           chip.style.setProperty("--i", String(Math.min(i, 30)));
           chip.setAttribute("aria-pressed", String(this.selectedBrand === b.make));
+          chip.classList.toggle("is-agent-pick", this.agentBrand === b);
           if (b.logoUrl) {
             const img = document.createElement("img");
             img.src = b.logoUrl;
@@ -644,7 +706,14 @@ export class HeroShowcase {
             chip.append(badge);
           }
           chip.append(document.createTextNode(b.name));
-          chip.addEventListener("click", () => this.openBrand(b));
+          if (this.listings) {
+            const count = document.createElement("span");
+            count.className = "hero-brand-count";
+            count.textContent = this.listingsOf(b).length.toLocaleString("en-US");
+            chip.append(count);
+            chip.setAttribute("aria-label", `${b.name}, ${count.textContent} listings`);
+          }
+          chip.addEventListener("click", () => (this.forListings ? this.openListings(b) : this.openBrand(b)));
           return chip;
         })
       );
@@ -652,31 +721,215 @@ export class HeroShowcase {
     if (!this.selectedBrand) this.panel.hidden = true;
   }
 
-  async openBrand(brand) {
-    this.selectedBrand = brand.make;
-    this.renderBrands();
-    const seg = this.segment;
-    // The research app loads in parallel with the hero; the panel is the first place that needs it.
-    const { App, modelPageUrl } = await import("./script.js");
-    const page = App.page;
-    const res = page.listAllModels({ make: brand.make, type: seg.catalogType, current: true, limit: 12 });
-    const panel = this.panel;
-    panel.hidden = false;
+  /** Nothing is open under the brands any more, and a pick still loading no longer opens. */
+  clearPick() {
+    this.pickToken = null;
+    if (this.agentBrand) this.say(); // the line no longer names the pick
+    this.agentBrand = null;
+    this.selectedBrand = null;
+  }
 
+  panelHead(text) {
     const head = document.createElement("div");
     head.className = "hero-panel-head";
     const title = document.createElement("h3");
-    title.textContent = `${brand.name} · ${seg.label}`;
+    title.textContent = text;
     const close = document.createElement("button");
     close.type = "button";
     close.className = "hero-panel-close";
     close.setAttribute("aria-label", "Close");
     close.textContent = "×";
     close.addEventListener("click", () => {
-      this.selectedBrand = null;
+      this.clearPick();
       this.renderBrands();
     });
     head.append(title, close);
+    return head;
+  }
+
+  /** The boxes open under the brand list: bring their top into view unless it is already high on the screen. */
+  revealPanel() {
+    const top = this.panel.getBoundingClientRect().top;
+    if (top > 56 && top < window.innerHeight * 0.55) return; // 56px: the top bar
+    this.panel.scrollIntoView({ block: "start", behavior: this.reducedMotion ? "auto" : "smooth" });
+  }
+
+  /** Small boxes, one per sample listing; chosen is the one the agent picked. */
+  listingBoxes(cars, { listingTitle, listingUrl, miles, money, photoOf, recordOf, recordText, agentTag }, chosen = null) {
+    const grid = document.createElement("div");
+    grid.className = "hero-models";
+    for (const c of cars) {
+      const card = document.createElement("a");
+      card.className = "hero-model hero-listing";
+      card.href = listingUrl(c);
+      if (c === chosen) {
+        card.classList.add("is-agent-choice");
+        card.append(agentTag());
+      }
+      const photo = photoOf(c);
+      if (photo) {
+        const img = document.createElement("img");
+        img.src = photo.url;
+        img.alt = "";
+        img.title = `Photo: ${photo.author}, ${photo.license}`;
+        img.loading = "lazy";
+        img.addEventListener("error", () => img.remove());
+        card.append(img);
+      }
+      const name = document.createElement("strong");
+      name.textContent = listingTitle(c);
+      const price = document.createElement("b");
+      price.textContent = money(c.askingPrice);
+      const facts = document.createElement("span");
+      facts.textContent = `${miles(c.mileage)} · ${c.city}`;
+      card.append(name, price, facts);
+      const record = recordOf(c);
+      if (record) {
+        const line = document.createElement("span");
+        line.className = "hero-listing-record";
+        line.textContent = recordText(record);
+        line.title = `NHTSA records of every ${c.claimed.year} ${c.claimed.make} ${c.claimed.model}, not of this car`;
+        card.append(line);
+      }
+      grid.append(card);
+    }
+    return grid;
+  }
+
+  /**
+   * The Guide suggested cars: turn to the body type of one of them, choose its brand and open its
+   * sample listings, with the filters the Guide used (budget, AWD, no or minor damage).
+   * picks: [{ make, model, filters }], the suggestions that have listings. show: scroll to the boxes.
+   */
+  async showPicks(picks, index = 0, show = true) {
+    const pick = picks?.[index];
+    const brand = this.brandsByName.get(String(pick?.make || "").toLowerCase());
+    if (!brand) return;
+    const token = (this.pickToken = {});
+    const [cardModule, { searchListings }, { buyerCars, carById }] =
+      await Promise.all([import("./listing-card.js"), import("./listing-search.js"), import("./buyer/demo.js")]);
+    await cardModule.loadListingData();
+    const { price, drive, year, fuel } = pick.filters || {};
+    const found = searchListings(pickSearch(pick), buyerCars, cardModule.recordOf);
+    // The listing the agent chose comes first, outlined.
+    const chosen = carById.get(found.pick?.id);
+    const cars = [...new Set([chosen, ...found.results.map((r) => carById.get(r.id))])].filter(Boolean).slice(0, LISTING_BOXES);
+    // A newer reply, or the visitor's own choice of a brand or body type, came first.
+    if (this.pickToken !== token || !chosen) return;
+
+    // Pickups and minivans have no car on the stage: the stage stays as it is.
+    const type = SEGMENTS.findIndex((s) => s.bodyStyles.includes(cars[0].bodyStyle));
+    if (type >= 0 && type !== this.active) this.select(type, { byAgent: true });
+    else if (type >= 0) {
+      this.agentPick = type;
+      this.place();
+    }
+    this.pickToken = token;
+    this.query = "";
+    if (this.brandSearch) this.brandSearch.value = "";
+    this.selectedBrand = brand.make;
+    this.agentBrand = brand;
+    this.renderBrands();
+    const name = `${chosen.claimed.year} ${pick.make} ${pick.model}`;
+    const asking = cardModule.money(chosen.askingPrice);
+    const count = `${found.total.toLocaleString("en-US")} sample listing${found.total === 1 ? "" : "s"}`;
+    this.say(`I'd start with this ${name} at ${asking}.`);
+    if (this.live) this.live.textContent = `Agent chose the ${name} at ${asking}. It comes first under the brands.`;
+
+    const tabs = document.createElement("div");
+    tabs.className = "hero-picks";
+    tabs.setAttribute("role", "group");
+    tabs.setAttribute("aria-label", "Cars the agent suggested");
+    picks.forEach((p, i) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "segment-pill";
+      tab.textContent = `${p.make} ${p.model}`;
+      tab.setAttribute("aria-pressed", String(i === index));
+      tab.addEventListener("click", () => i !== index && void this.showPicks(picks, i));
+      tabs.append(tab);
+    });
+    const note = document.createElement("p");
+    note.className = "hero-panel-note";
+    const needs = [price && `up to $${Number(price).toLocaleString("en-US")}`, drive, year && `model year ${year}`, "no or minor damage"].filter(Boolean);
+    const why = document.createElement("strong");
+    why.textContent = `Chosen from ${count}: ${found.pick.reasons.join(", ")}. `;
+    const { nhtsa, insteadOf } = found.pick;
+    const facts = [
+      insteadOf?.compared.length && `Compared with the ${insteadOf.year} at ${cardModule.money(insteadOf.price)}: ${insteadOf.compared.join(", ")}.`,
+      nhtsa && `NHTSA on every ${nhtsa.modelYear} ${pick.model}: ${cardModule.recordText(cardModule.recordOf(chosen))}.`,
+    ].filter(Boolean).join(" ");
+    note.append(why, facts && `${facts} `, `Matched to your needs: ${needs.join(", ")}. Synthetic listings; NHTSA counts and photos are of the model, not the exact car.`);
+
+    const links = document.createElement("p");
+    links.className = "hero-panel-links";
+    const all = document.createElement("a");
+    all.className = "hero-panel-all";
+    const filters = { ...pick.filters, pick: chosen.id };
+    all.href = "./listings.html?" + new URLSearchParams(filters);
+    all.textContent = `See all ${count.replace("sample ", "")} →`;
+    if (this.forListings) {
+      all.addEventListener("click", (event) => {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent("yourownauto:show-listings", { detail: filters }));
+      });
+    }
+    const research = document.createElement("a");
+    research.className = "hero-panel-all";
+    research.href = "./model.html?" + new URLSearchParams({ make: brand.make, model: pick.model, ...(year ? { year } : {}) });
+    research.textContent = `Recalls and specs of the ${pick.model} →`;
+    links.append(all, research);
+
+    this.panel.hidden = false;
+    this.panel.replaceChildren(this.panelHead(`Agent’s pick · ${name} · ${asking}`), ...(picks.length > 1 ? [tabs] : []), note, this.listingBoxes(cars, cardModule, chosen), links);
+    if (show) this.revealPanel();
+  }
+
+  /** Listings page: a brand opens small boxes with its sample listings of this body type. */
+  async openListings(brand) {
+    this.clearPick();
+    this.selectedBrand = brand.make;
+    this.renderBrands();
+    const seg = this.segment;
+    const [cardModule, { byRecommended }] = await Promise.all([import("./listing-card.js"), import("./listing-search.js")]);
+    await cardModule.loadListingData();
+    // Another brand or body type was chosen while the photos loaded.
+    if (this.selectedBrand !== brand.make || this.agentBrand || this.segment !== seg) return;
+    const cars = this.listingsOf(brand).sort(byRecommended);
+
+    const note = document.createElement("p");
+    note.className = "hero-panel-note";
+    note.textContent = "Newer cars with fewer miles first. Synthetic sample listings; NHTSA counts and photos are of the model, not the exact car.";
+
+    const grid = this.listingBoxes(variedListings(cars), cardModule);
+
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "hero-panel-all";
+    all.textContent = `See all ${cars.length.toLocaleString("en-US")} ${brand.name} ${seg.label} listings →`;
+    all.addEventListener("click", () => {
+      window.dispatchEvent(new CustomEvent("yourownauto:show-listings", { detail: { make: cars[0].claimed.make, type: seg.bodyStyles.join(",") } }));
+    });
+
+    this.panel.hidden = false;
+    this.panel.replaceChildren(this.panelHead(`${brand.name} · ${seg.label} listings`), note, grid, all);
+    this.revealPanel();
+  }
+
+  async openBrand(brand) {
+    this.clearPick();
+    this.selectedBrand = brand.make;
+    this.renderBrands();
+    const seg = this.segment;
+    // The research app loads in parallel with the hero; the panel is the first place that needs it.
+    const { App, modelPageUrl } = await import("./script.js");
+    if (this.selectedBrand !== brand.make || this.agentBrand || this.segment !== seg) return;
+    const page = App.page;
+    const res = page.listAllModels({ make: brand.make, type: seg.catalogType, current: true, limit: 12 });
+    const panel = this.panel;
+    panel.hidden = false;
+
+    const head = this.panelHead(`${brand.name} · ${seg.label}`);
 
     const note = document.createElement("p");
     note.className = "hero-panel-note";
@@ -726,6 +979,7 @@ export class HeroShowcase {
     });
 
     panel.replaceChildren(head, note, grid, all);
+    this.revealPanel();
   }
 }
 

@@ -1296,6 +1296,8 @@ export class VehicleResearch {
       bestOverallSafety: overall.length ? Math.max(...overall) : null,
       combinedMpg: range(mpg),
       annualFuelCostUsd: range(cost),
+      // A source that did not answer leaves its count at 0: the warning tells that apart from none on record.
+      ...(report.warnings?.length ? { warnings: report.warnings } : {}),
     };
   }
 

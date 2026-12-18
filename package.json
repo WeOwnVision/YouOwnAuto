@@ -17,6 +17,9 @@
     "build:catalog": "node tools/build_catalog.mjs",
     "build:listing-refs": "node tools/build_listing_refs.mjs",
     "build:photos": "node tools/build_photos.mjs",
+    "build:more-photos": "node tools/build_more_photos.mjs",
+    "build:nhtsa-counts": "node tools/build_nhtsa_counts.mjs",
+    "build:year-photos": "node tools/build_year_photos.mjs",
     "build:hero-cars": "python tools/build_hero_cars.py",
     "build:tcl": "node tools/build_tcl.mjs",
     "build:engines": "node tools/build_engines.mjs"

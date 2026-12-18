@@ -85,6 +85,7 @@
       "get_model_photos",
       "open_model_page",
       "compare_models",
+      "match_models",
       "search_listings",
       "get_listing",
       "manage_compare",

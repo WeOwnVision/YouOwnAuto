@@ -1,6 +1,6 @@
 #guide {
   position: fixed; inset: auto 0 var(--edge); margin: auto; z-index: 99;
-  width: min(600px, calc(100% - 32px)); max-height: calc(100dvh - var(--edge) - 12px);
+  width: min(600px, calc(100% - 32px)); max-height: calc(100dvh - var(--edge) - var(--guide-top, 12px));
   display: flex; flex-direction: column; background: var(--surface); color: var(--ink);
   border: 1px solid var(--line); border-radius: 30px;
   box-shadow: 0 5px 26px #10131729, 0 1px 4px #10131712;
@@ -151,6 +151,36 @@
 .sample-listings p { margin: 0 0 4px; font-size: 13px; }
 .sample-listings ul { list-style: none; margin: 0 0 6px; padding: 0; }
 .sample-listings li { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0; }
+.sample-listings li.agent-pick { position: relative; margin: 10px 0 8px; padding: 10px 10px 8px; border: 2px solid var(--accent); border-radius: 10px; }
+.sample-listings li .agent-tag { position: absolute; top: -10px; left: 10px; padding: 0 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; line-height: 18px; }
 .sample-listings li span { color: var(--ink-2, #666); }
 .sample-listings > a { font-size: 12.5px; }
 .sample-search { display: inline-block; margin-top: 8px; font-size: 12.5px; }
+
+/* Wide screens: the open chat is a column on the right, so the page stays visible beside it. */
+@media (min-width:1000px) {
+  #guide.expanded {
+    inset: calc(var(--topbar-h) + 16px) 16px 16px auto; margin: 0;
+    width: var(--guide-dock); max-height: none;
+  }
+  .expanded #chatBody { flex: 1 1 0; }
+  .expanded #transcript, .expanded #transcript:has(#thread:not(:empty)) { flex: 1 1 0; height: auto; max-height: none; min-height: 140px; }
+  .expanded .guide-header { padding: 12px 12px 12px 18px; }
+  .expanded .guide-title h2 { font-size: 18px; white-space: nowrap; }
+}
+@media (min-width:1000px) and (max-width:1399px) {
+  .expanded .guide-logo { display: none; }
+}
+@media (min-width:1000px) and (prefers-reduced-motion:no-preference) {
+  #guide.expanded { animation: guide-dock .35s cubic-bezier(.22,1,.36,1); }
+}
+@keyframes guide-dock { from { opacity: 0; transform: translateX(28px); } }
+#guide .show-pick { margin-top: 10px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 22px; background: white; }
+#guide .show-pick:hover { background: var(--canvas); border-color: #c7c5be; }
+#guide .model-records { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
+#guide .model-records table { width: 100%; border-collapse: collapse; font-size: 13px; overflow-wrap: normal; }
+#guide .model-records th, #guide .model-records td { padding: 5px 8px 5px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+#guide .model-records th { background: none; font-weight: 500; color: var(--ink-2, #666); }
+#guide .model-records td { font-weight: 600; }
+#guide .model-records tr:first-child th { color: inherit; font-weight: 600; }
+#guide .model-records small { display: block; margin-top: 7px; }

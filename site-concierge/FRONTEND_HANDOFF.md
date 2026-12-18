@@ -29,18 +29,15 @@ npm run start:audit       # http://localhost:8081/
 ## 3. Required UI IDs (or change `script.js` with your layout)
 | Area | IDs |
 |---|---|
-| Brand picker | `#brand-search`, `#brand-grid` |
-| Model / year picker | `#selected-brand`, `#model-select`, `#year-select`, `#research-btn`, `#picker-feedback` |
-| Examples | `#demo-chip-1`, `#demo-chip-2`, `#demo-chip-3` |
+| Check box (model and year, several models, VIN, listing text or site URL) | `#open-input-form`, `#open-input`, `#check-btn`, `#vin-photo-btn`, `#vin-photo-input`, `#open-input-feedback` |
+| Examples | `#demo-chip-1`, `#demo-chip-2` |
 | Report | `#report-section`, `#report-heading`, `#report-body` |
-| Compare | `#compare-panel`, `#compare-count`, `#compare-list`, `#compare-run`, `#compare-clear`, `#compare-feedback`, `#compare-results`, `#compare-table` |
-| VIN / listing box | `#open-input-form`, `#open-input`, `#vin-photo-btn`, `#vin-photo-input`, `#open-input-feedback` |
+| Compare | `#compare-section` (hidden while empty), `#compare-list`, `#compare-run`, `#compare-clear`, `#compare-feedback`, `#compare-table` |
 | Partner, history, trace | `#peer-panel`, `#audit-node-link`, `#peer-panel-body`, `#history-list`, `#history-clear`, `#trace-log` |
 
 `script.js` renders these into the containers, with these classes you can style:
-`.brand-tile` (`aria-pressed="true"` when selected), `.brand-logo`, `.brand-initials`, `.brand-name`,
-`.concern.concern-low|moderate|high`, `.data-table`, `.recall-item`, `.verdict-badge.verdict-*`,
-`.diff-row.diff-verified|mismatch|unverified`, `.warnings`, `.sources`, `.panel-flash`.
+`.car-card` (`.car-card-photo`, `.car-facts`, `.report-actions`), `.brand-logo`, `.brand-initials`,
+`.data-table.compare-cars`, `.verdict-badge.verdict-*`, `.diff-row.diff-verified|mismatch|unverified`, `.panel-flash`.
 
 ## 4. Page API (`App.page`, from `./script.js`)
 Never call NHTSA or EPA yourself; call these.
@@ -141,7 +138,7 @@ shown as the "Horsepower" column (hp · kW). For a model year EPA's fuel-economy
 Hybrids: the rating is the gasoline engine alone. Refresh with `npm run build:tcl` (or `npm run build:tcl -- 2027`) when EPA posts a new file.
 
 ## 11. Agent tools (9)
-`get_site_state`, `list_models`, `search_models`, `research_model` (report + `specs` with horsepower), `get_model_photos`, `open_model_page`, `compare_models`, `search_listings`, `get_listing` (synthetic sample listings), `manage_compare`, `inspect_peer_agent` (declared in `site-actions.js`, listed in `agent-manifest.json` → `actions.agentTools`, explained to the model in `carproof_concierge.hocon`; run `npm run build:networks` after editing the .hocon).
+`get_site_state`, `list_models`, `search_models`, `research_model` (report + `specs` with horsepower), `get_model_photos`, `open_model_page`, `compare_models`, `match_models`, `search_listings`, `get_listing` (synthetic sample listings), `manage_compare`, `inspect_peer_agent` (declared in `site-actions.js`, listed in `agent-manifest.json` → `actions.agentTools`, explained to the model in `carproof_concierge.hocon`; run `npm run build:networks` after editing the .hocon).
 
 - `website_get_model_photos {make, model, year?, limit?}` → `App.page.modelPhotosCompact`: up to 12 freely licensed photos (`image`, `largeImage`, `credit`, `commonsPage`, `caption`, `yearInFileName`), the Wikipedia article and the model page URL. Uses `gallery.js`, the same code as the model page gallery.
 - `website_open_model_page {make, model, year?}` → `App.page.openModelPage`: on that model's page it switches the year in place; elsewhere it shows `#model-page-cta` ("Open the … model page →") above the report and returns the URL. It never navigates by itself, because a page change would end the chat.

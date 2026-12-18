@@ -132,11 +132,14 @@ export function setupGuide($,config,openTools,signInResult) {
     if (!visible) $("numberBox").hidden=true;
     scroll();
   }
+  // The page makes room for the open chat: hero.css moves the car stage beside or above it.
+  function dock(visible) { document.documentElement?.classList?.toggle("guide-open",visible); }
   function open() {
     if (guide.hidden) return;
     if (body.hidden) {
       body.hidden=false;
       guide.classList.add("expanded");
+      dock(true);
       input.placeholder="Message YourOwnAuto…";
       scroll();
     }
@@ -145,6 +148,7 @@ export function setupGuide($,config,openTools,signInResult) {
     attachments(false);
     body.hidden=true;
     guide.classList.remove("expanded");
+    dock(false);
     input.placeholder=pendingReview?"Review the VIN to continue…":busy?"Working on your message…":
       files.size || typedVin?"Continue with attachments…":turns.length?"Continue your conversation…":"Ask YourOwnAuto to find a car…";
     input.blur();
@@ -242,6 +246,8 @@ export function setupGuide($,config,openTools,signInResult) {
   };
   $("hideChat").onclick=close;
   document.addEventListener("pointerdown",e=>{
+    // Beside the car stage the chat is a column of the page: turning the cars or opening a brand keeps it open.
+    if (e.target?.closest?.(".hero-intro") || (document.querySelector("#hero") && matchMedia("(min-width:1000px)").matches)) return;
     if (!guide.hidden && !body.hidden && !e.composedPath().includes(guide)) close();
   });
   guide.onkeydown=e=>{
@@ -321,31 +327,86 @@ export function setupGuide($,config,openTools,signInResult) {
   }
 
   // Sample listings under a suggestion. Links go only to this site's listing pages.
-  function listingBlock({total=0,results=[],filters={}}) {
+  // The agent's choice comes first, outlined, with the facts it was chosen for.
+  function listingBlock({total=0,results=[],filters={},pick}) {
     const box=el("div","","sample-listings");
     const head=el("p");
     head.append(el("b",total?total+" sample listing"+(total===1?"":"s"):"No sample listings"),
-      total?" · no or minor damage, newest and lowest mileage first":" for these needs");
+      total?pick?" · the agent chose one of them":" · no or minor damage, newest and lowest mileage first":" for these needs");
     box.append(head);
     const list=el("ul");
-    for (const r of results) {
+    for (const r of pick?[pick,...results.filter(r=>r.id!==pick.id).slice(0,2)]:results) {
       if (!/^\.\/listing\.html\?id=[\w-]+$/.test(String(r.url))) continue;
       const item=el("li");
       const link=el("a",[r.year,"$"+Number(r.price).toLocaleString("en-US"),Number(r.mileage).toLocaleString("en-US")+" mi",r.city].join(" · "));
       link.href=r.url;
       item.append(link,el("span",[r.claimedDrivetrain,Number.isInteger(r.mpg)?r.mpg+" mpg":"",r.damage==="none"?"no damage":"minor damage"].filter(Boolean).join(" · ")));
+      if (r===pick) {
+        item.className="agent-pick";
+        item.prepend(el("b","Agent","agent-tag"));
+        item.append(el("span","Why this one: "+(pick.reasons || []).join(", ")+"."));
+        const {nhtsa,insteadOf:other}=pick,count=(n,word)=>Number(n).toLocaleString("en-US")+" "+word+(n===1?"":"s");
+        if (other?.compared?.length) item.append(el("span","Compared with the "+other.year+" at $"+Number(other.price).toLocaleString("en-US")+": "+other.compared.join(", ")+"."));
+        if (nhtsa) item.append(el("span","NHTSA on every "+nhtsa.modelYear+" of this model: "+count(nhtsa.recalls,"recall")+", "+count(nhtsa.ownerComplaints,"owner complaint")+"."));
+      }
       list.append(item);
     }
     if (list.children.length) box.append(list);
     const all=el("a",total?"See all on the Listings page →":"Browse the Listings page →");
-    all.href="./listings.html?"+new URLSearchParams(Object.entries(filters).filter(([,v])=>typeof v==="string"));
+    all.href="./listings.html?"+new URLSearchParams(Object.entries({...filters,pick:pick?.id}).filter(([,v])=>typeof v==="string"));
     box.append(all);
+    return box;
+  }
+
+  // On a page with the car stage, hero.js turns to a suggested car and opens its listings under the brands.
+  // Only catalog names and the listing filters go there, never the model's own text or links.
+  function showOnStage(cars,car,show=true) {
+    const listed=cars.filter(c=>c.listings?.total);
+    if (!listed.length) return;
+    const picks=listed.map(({listings:{filters}})=>({make:filters.make,model:filters.model,filters}));
+    globalThis.dispatchEvent?.(new CustomEvent("yourownauto:agent-picks",{detail:{picks,index:Math.max(0,listed.indexOf(car)),show}}));
+  }
+  const wide=()=>globalThis.matchMedia?.("(min-width:1000px)").matches===true;
+
+  // The public record behind an answer, straight from the read: one fact list, or a table to compare.
+  function recordBlock(records) {
+    const box=el("section","","model-records");
+    const count=n=>Number.isFinite(n)?n.toLocaleString("en-US"):"–";
+    const span=r=>r?(r.min===r.max?String(r.min):r.min+"–"+r.max):"–";
+    const rows=[["Recalls",r=>count(r.recalls)+(r.urgentRecalls?" ("+r.urgentRecalls+" urgent)":"")],["Owner complaints",r=>count(r.complaints)],
+      ["Most complaints",r=>r.topProblems?.[0]?r.topProblems[0].toLowerCase().replaceAll("/"," / ").replace(/^./,c=>c.toUpperCase()):"–"],
+      ["Crash tests",r=>r.crashRating?r.crashRating+" of 5 stars":"–"],["Combined mpg",r=>span(r.mpg)+(r.mpg && r.mpgEstimated?" est.":"")]]
+      .filter(([,value])=>records.some(r=>value(r)!=="–"));
+    const table=el("table"),head=el("tr");
+    head.append(el("th",""));
+    for (const r of records) {
+      const cell=el("th"),link=el("a",[r.year,r.make,r.model].join(" "));
+      link.href="./model.html?"+new URLSearchParams({make:r.make,model:r.model,year:r.year});
+      cell.append(link);head.append(cell);
+    }
+    table.append(head);
+    for (const [name,value] of rows) {
+      const row=el("tr");
+      row.append(el("th",name));
+      for (const r of records) row.append(el("td",value(r)));
+      table.append(row);
+    }
+    box.append(table);
+    const live=records.filter(r=>r.source==="live");
+    const saved=records.find(r=>r.asOf)?.asOf;
+    const none=records.filter(r=>r.source==="none").map(r=>r.year+" "+r.model);
+    box.append(el("small",[live.length?(live.some(r=>r.mpg && !r.mpgEstimated)?"NHTSA and EPA, read live.":"NHTSA, read live."):"",
+      records.some(r=>r.mpgEstimated)?"est.: estimate from EPA lab tests, because EPA's live record gave no mpg.":live.some(r=>!r.mpg)?"EPA gave no mpg figure"+(records.length>1?" for every car.":"."):"",
+      saved?"NHTSA counts of "+saved+(records.every(r=>r.source==="saved")?": the live record did not answer.":" where the live record had none."):"",
+      none.length?"No NHTSA record found for "+none.join(", ")+".":"",
+      "Counts cover every US car of the model year."].filter(Boolean).join(" "),"guide-note"));
     return box;
   }
 
   function replyBubble(reply,label,trace=[],evidence="",display="") {
     const group=el("div","","bubble answer");
     if (reply.message) group.append(el("small",label,"answer-model"),el("p",reply.message));
+    if (reply.records?.length && !reply.cars.length) group.append(recordBlock(reply.records));
     const sampleLabel=listingLabel([display,...turns.map(t=>t.display).reverse()],reply.preferences);
     for (const car of reply.cars) {
       const card=el("article","","suggestion");
@@ -369,7 +430,17 @@ export function setupGuide($,config,openTools,signInResult) {
       reason.append(el("b","Why it fits")," · "+car.fit);
       drawback.append(el("b","Trade-off")," · "+car.tradeoff);
       card.append(heading,reason,drawback);
-      if (car.listings) card.append(listingBlock(car.listings));
+      if (car.listings) {
+        card.append(listingBlock(car.listings));
+        if (car.listings.total && document.querySelector("#hero")) {
+          const show=el("button","Show on the page","show-pick");
+          show.type="button";
+          show.setAttribute("aria-label","Show "+name+" listings on the page");
+          // On a small screen the chat covers the page, so it steps aside.
+          show.onclick=()=>{if (!wide()) close();showOnStage(reply.cars,car);};
+          card.append(show);
+        }
+      }
       else {
         // No catalog match or no listing read: still give a way to look for this car.
         const search=el("a","Search the Listings page for "+name+" →","sample-search");
@@ -390,11 +461,16 @@ export function setupGuide($,config,openTools,signInResult) {
       }
       group.append(card);
     }
+    if (reply.records?.length && reply.cars.length) {
+      const block=recordBlock(reply.records);
+      block.prepend(el("b","Checked before recommending"));
+      group.append(block);
+    }
     if (reply.cars.length) group.append(el("small",reply.cars.some(c=>c.listings?.results?.length)
       ?"Suggestions only. The listings are synthetic samples, not real cars for sale."
       :"Suggestions only. Check local prices, availability and equipment.","guide-note"));
     if (reply.followUp) group.append(el("p",reply.followUp,"follow-up"));
-    if (!reply.cars.length && reply.message && !evidence) {
+    if (!reply.cars.length && reply.message && !evidence && !reply.records) {
       const suggest=el("button","Suggest cars and explain why","suggest-now");
       suggest.type="button";
       suggest.onclick=()=>{
@@ -571,9 +647,16 @@ export function setupGuide($,config,openTools,signInResult) {
       ]);
       const last=turns.at(-1)?.reply;
       const request={model,openRouterModel,custom,history,message:text,evidence,context,memory:last?.memory,preferences:last?.preferences};
-      const clarification=guidePlan(request)==="clarify";
-      const reply=await guideTurn(request,config,key,record,usedKeys);
+      // What "it" or "them" can mean in this message: the cars of the last answer that had any.
+      const before=turns.findLast(t=>t.reply.records?.length || t.reply.cars.length)?.reply;
+      const shown=before?.records?.length?before.records.map(({make,model,year})=>({make,model,year}))
+        :(before?.cars || []).map(car=>({make:car.make,model:car.model,year:car.year || car.listings?.pick?.year || null}));
+      const reading=cars=>working(cars?"Reading NHTSA and EPA records: "+cars.map(c=>c.year+" "+c.model).join(", "):label+" is thinking");
+      const reply=await guideTurn({...request,shown},config,key,record,usedKeys,reading);
+      const clarification=guidePlan({...request,records:reply.records})==="clarify";
       const answer=replyBubble(reply,label,trace,evidence,display);
+      // Beside the chat the boxes come into view; under a phone's chat they wait for "Show on the page".
+      showOnStage(reply.cars,reply.cars[0],wide());
       turns.push({display,evidence,reply,model,label,trace,clarification});
       remember();
       files.clear();typedVin="";stage();working();

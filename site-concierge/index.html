@@ -77,78 +77,37 @@
 
     <main class="container">
       <div id="view-research">
-      <section id="brand-section" class="panel-card" aria-labelledby="brand-heading">
-        <div class="section-head">
-          <h2 id="brand-heading">1. Choose a brand</h2>
-          <label for="brand-search" class="sr-only">Filter brands</label>
-          <input id="brand-search" type="search" placeholder="Filter brands…" autocomplete="off" />
-        </div>
-        <div id="brand-grid" class="brand-grid"></div>
-      </section>
-
-      <section id="picker" class="panel-card" aria-labelledby="picker-heading">
-        <h2 id="picker-heading">2. Choose a model, year and engine</h2>
-        <div class="picker-row">
-          <p class="picker-brand">Brand: <strong id="selected-brand">No brand selected</strong></p>
-          <label for="model-select" class="sr-only">Model</label>
-          <select id="model-select" disabled></select>
-          <label for="year-select" class="sr-only">Model year</label>
-          <select id="year-select" disabled></select>
-          <label for="engine-select" class="sr-only">Engine</label>
-          <select id="engine-select" disabled><option value="">Choose a year</option></select>
-          <button id="research-btn" type="button" class="btn-primary" disabled>Research</button>
-        </div>
-        <p id="picker-feedback" class="feedback-line" role="status"></p>
-        <div class="demo-chips" role="group" aria-label="Examples">
-          <span class="chips-label">Try:</span>
+      <section id="check-section" class="check" aria-labelledby="check-heading">
+        <h2 id="check-heading">Check a car before you buy</h2>
+        <p class="check-intro">Recalls, owner complaints, crash tests and fuel economy from NHTSA and EPA. No account, no AI.</p>
+        <form id="open-input-form" class="check-form">
+          <label for="open-input" class="sr-only">Model and year, VIN or listing text</label>
+          <input id="open-input" type="text" placeholder="2019 Honda CR-V, a VIN or listing text" autocomplete="off" />
+          <input id="vin-photo-input" type="file" accept="image/*" hidden />
+          <button id="check-btn" type="submit" class="btn-primary">Check</button>
+        </form>
+        <div class="check-tries" role="group" aria-label="Examples">
+          <span class="muted">Try</span>
           <button id="demo-chip-1" type="button" class="chip-btn">2019 Mazda CX-5</button>
-          <button id="demo-chip-2" type="button" class="chip-btn">Compare 2020 RAV4 vs CR-V</button>
-          <button id="demo-chip-3" type="button" class="chip-btn">Inspect partner audit node</button>
+          <button id="demo-chip-2" type="button" class="chip-btn">2020 RAV4 vs CR-V</button>
+          <button id="vin-photo-btn" type="button" class="chip-btn">Scan a VIN photo</button>
         </div>
+        <p id="open-input-feedback" class="feedback-line" role="status"></p>
       </section>
 
-      <div class="workspace-layout">
-        <section id="report-section" class="panel-card report-card" aria-labelledby="report-heading">
-          <h2 id="report-heading">Research</h2>
-          <div id="report-body"></div>
-        </section>
+      <section id="report-section" class="panel-card" aria-labelledby="report-heading" hidden>
+        <h2 id="report-heading">Research</h2>
+        <div id="report-body"></div>
+      </section>
 
-        <aside class="side-col" aria-label="Compare and VIN check">
-          <section id="compare-panel" class="panel-card" aria-labelledby="compare-heading">
-            <div class="panel-head-inline">
-              <h2 id="compare-heading">Compare</h2>
-              <span id="compare-count" class="muted">0 of 4 (v0)</span>
-            </div>
-            <ul id="compare-list" class="compare-list"></ul>
-            <div class="report-actions">
-              <button id="compare-run" type="button" class="btn-primary btn-small" disabled>Compare side by side</button>
-              <button id="compare-clear" type="button" class="btn-secondary btn-small">Clear</button>
-            </div>
-            <p id="compare-feedback" class="feedback-line" role="status"></p>
-          </section>
-
-          <section id="vin-panel" class="panel-card" aria-labelledby="vin-heading">
-            <h2 id="vin-heading">Have a VIN or a listing?</h2>
-            <p class="muted"><button id="open-buyer" class="btn-link" type="button">Check a seller’s AWD claim and compare alternatives →</button></p>
-            <p class="muted">Paste a VIN to decode its exact trim and engine, or paste listing text with a VIN to check what the seller claims. You can also type a vehicle like "2019 Mazda CX-5", or a site URL to inspect.</p>
-            <form id="open-input-form" class="open-bar">
-              <label for="open-input" class="sr-only">VIN, listing text, vehicle or site URL</label>
-              <input id="open-input" type="text" placeholder="VIN, listing text, vehicle or URL…" autocomplete="off" />
-              <input id="vin-photo-input" type="file" accept="image/*" hidden />
-              <div class="report-actions">
-                <button type="submit" class="btn-primary btn-small">Check</button>
-                <button id="vin-photo-btn" type="button" class="btn-secondary btn-small">Scan VIN photo</button>
-              </div>
-            </form>
-            <p id="open-input-feedback" class="feedback-line" role="status"></p>
-          </section>
-
-
-
-        </aside>
-      </div>
-
-      <section id="compare-results" class="panel-card" aria-label="Comparison table">
+      <section id="compare-section" class="panel-card" aria-labelledby="compare-heading" hidden>
+        <div class="section-head">
+          <h2 id="compare-heading">Compare</h2>
+          <button id="compare-clear" type="button" class="btn-link">Clear</button>
+        </div>
+        <ul id="compare-list" class="compare-list"></ul>
+        <button id="compare-run" type="button" class="btn-primary" hidden>Compare side by side</button>
+        <p id="compare-feedback" class="feedback-line" role="status"></p>
         <div id="compare-table"></div>
       </section>
       </div>

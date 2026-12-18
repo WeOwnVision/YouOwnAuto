@@ -18,6 +18,7 @@
 .hero.hero-showcase {
   position: relative;
   overflow: hidden;
+  overflow: clip; /* hidden alone lets scrollIntoView scroll the stage inside itself */
   isolation: isolate;
   padding: 36px 0 40px;
   margin-bottom: 28px;
@@ -256,10 +257,15 @@
 .segment-pill[aria-pressed="true"] { border-color: var(--hero-accent); background: var(--hero-accent); color: #ffffff; font-weight: 600; }
 .segment-pill[aria-pressed="true"]:hover { border-color: var(--hero-accent-hover); background: var(--hero-accent-hover); }
 /* The body type the agent chose */
-.segment-pill.is-agent-pick { position: relative; }
-.segment-pill.is-agent-pick::after { content: "Agent"; position: absolute; top: -9px; right: -8px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: #ffffff; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.5; box-shadow: 0 0 0 2px var(--bg-primary); }
+.segment-pill.is-agent-pick,
+.hero-brand.is-agent-pick { position: relative; }
+.hero-brand.is-agent-pick { border-color: var(--hero-accent); box-shadow: inset 0 -2px 0 var(--hero-accent); }
+.segment-pill.is-agent-pick::after,
+.hero-brand.is-agent-pick::after { content: "Agent"; position: absolute; top: -9px; right: -8px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: #ffffff; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.5; box-shadow: 0 0 0 2px var(--bg-primary); }
 
-/* Brand showcase */
+/* Brand showcase. Opening a brand adds its boxes above the rest of the page: without this the browser
+   scrolls along to keep the content below in place, and the boxes open off screen. */
+html:has(#hero) { overflow-anchor: none; }
 .hero-brands { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--glass-border); }
 .hero-brands-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .hero-brands-head h2 { margin: 0; font-size: 24px; }
@@ -292,8 +298,8 @@
   animation-delay: calc(var(--i, 0) * 22ms);
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
-.hero-brand:hover { border-color: var(--text-main); }
-.hero-brand[aria-pressed="true"] { border-color: var(--text-main); box-shadow: inset 0 -2px 0 var(--text-main); }
+.hero-brand:not(.is-agent-pick):hover { border-color: var(--text-main); }
+.hero-brand[aria-pressed="true"]:not(.is-agent-pick) { border-color: var(--text-main); box-shadow: inset 0 -2px 0 var(--text-main); }
 .hero-brand img { width: 22px; height: 22px; object-fit: contain; filter: invert(1) brightness(0.92); }
 .hero-initials {
   display: inline-flex;
@@ -310,6 +316,7 @@
 .hero-empty { color: var(--text-muted); margin: 0; }
 
 .hero-brand-panel {
+  scroll-margin-top: calc(var(--topbar-h) + 12px);
   margin-top: 14px;
   padding: 16px;
   border-radius: 8px;
@@ -335,13 +342,25 @@
   color: var(--text-main);
   font: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 .hero-model:hover { border-color: var(--text-main); }
-.hero-model img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; margin-bottom: 6px; }
+.hero-model img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; margin-bottom: 6px; background: var(--glass-border); }
 .hero-model strong { padding: 0 10px; font-size: 14px; }
 .hero-model:not(:has(img)) strong { padding-top: 10px; }
 .hero-model span { padding: 0 10px; font-size: 12px; color: var(--text-muted); font-family: var(--font-mono, monospace); }
+.hero-picks { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+.hero-panel-links { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; }
+/* The listing the agent chose, under the stage and in the full list. */
+.is-agent-choice { position: relative; }
+.hero-model.is-agent-choice { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 24px rgb(217 93 57 / 28%); }
+.model-card.is-agent-choice { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.agent-choice-tag { position: absolute; z-index: 1; top: 8px; left: 8px; padding: 2px 10px !important; border-radius: 999px; background: var(--accent); color: #ffffff !important; font: 700 12px/1.5 var(--font-body, sans-serif) !important; }
+.hero-model .hero-listing-record { font-size: 11.5px; font-family: inherit; }
+.hero-panel-note strong { color: var(--text-main); }
+.hero-brand-count { margin-left: auto; font: 500 12px var(--font-mono, monospace); color: var(--text-muted); }
+.hero-listing b { padding: 0 10px; font: 600 14px var(--font-mono, monospace); }
 .hero-panel-all { margin-top: 12px; background: none; border: 0; padding: 0; color: var(--text-main); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 /* Mobile: one focused car, neighbours peek in from the sides (ORBIT.narrow in hero.js) */
@@ -388,6 +407,32 @@
   .hero-agent + .segment-pills { margin-top: 10px; }
 }
 
+/* The Guide is open (buyer/guide.js sets .guide-open on <html>): the stage stays in view.
+   Wide screens: the chat is a column on the right and the stage moves into the space beside it. */
+.hero-intro { transition: padding-right 0.45s var(--podium-ease); }
+.hero-backdrop { transition: translate 0.45s var(--podium-ease); }
+@media (min-width: 1000px) {
+  .guide-open .hero-intro { padding-right: calc(var(--guide-dock) + 16px); }
+  .guide-open .hero-showcase > .container,
+  .guide-open:has(#hero) .shell-main > :is(main, footer).container {
+    --room: calc(100% - var(--guide-dock) - 16px); /* width left of the chat */
+    max-width: min(1180px, var(--room));
+    margin-left: max(0px, calc((var(--room) - 1180px) / 2));
+  }
+  .guide-open .hero-backdrop { translate: calc(var(--guide-dock) / -2) 0; }
+}
+/* Smaller screens: the chat is a sheet from the bottom, under a strip with the front car and the agent's line. */
+@media (max-width: 999px) and (min-height: 620px) {
+  .guide-open:has(.hero-intro) { --strip-car: clamp(96px, 17svh, 170px); --guide-top: calc(var(--topbar-h) + var(--strip-car) + 74px); }
+  .guide-open .hero-intro { align-content: start; padding-top: 10px; }
+  .guide-open .hero-top,
+  .guide-open .segment-pills { display: none; }
+  .guide-open .podium-stage { height: var(--strip-car); min-height: 0; margin-top: 0; --ground: 92%; }
+  .guide-open .podium-car { width: calc(var(--strip-car) * 1.55); max-width: none; }
+  .guide-open .podium-floor { width: calc(var(--strip-car) * 2); }
+  .guide-open .hero-agent { margin-top: 12px; font-size: 13px; line-height: 1.35; }
+}
+
 /* Reduced motion: the final scene at once (hero.js also skips the intro and the turns). */
 @media (prefers-reduced-motion: reduce) {
   .podium-car,
@@ -400,6 +445,8 @@
   .hero-light,
   .hero-grid,
   .podium-floor,
+  .hero-intro,
+  .hero-backdrop,
   .hero-top > div > * { transition: none; animation: none; }
   .podium-rings .ring { animation: none; opacity: 0.25; }
   .podium-rings .ring-land { animation: none; }

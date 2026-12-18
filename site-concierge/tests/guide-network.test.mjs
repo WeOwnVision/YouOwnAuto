@@ -51,8 +51,11 @@ function setup(t,missing,siteUrl=base) {
       ["search_models",{ok:true,models:[{model:"Corolla"}]}],
       ["search_listings",{ok:true,synthetic:true,total:4,results:[
         {id:"D1-2020",year:2020,price:15995,mileage:61000,city:"Dayton, OH",claimedDrivetrain:"FWD",engine:"1.8 L 4-cyl · 139 hp",damage:"none",url:"./listing.html?id=D1-2020"},
-        {id:"D1-2019",year:2019,price:14495,mileage:70000,city:"Tulsa, OK",claimedDrivetrain:"FWD",engine:null,damage:"minor",url:"javascript:alert(1)"}]},
-        {make:text,model:text,maxDamage:text,sort:text,limit:number,maxPrice:number,drivetrain:text,minYear:number,maxYear:number}]
+        {id:"D1-2019",year:2019,price:14495,mileage:70000,city:"Tulsa, OK",claimedDrivetrain:"FWD",engine:null,damage:"minor",url:"javascript:alert(1)"}],
+        pick:{id:"D1-2020",year:2020,price:15995,mileage:61000,url:"./listing.html?id=D1-2020",reasons:["no damage"],insteadOf:{id:"D1-2019",year:2019,price:14495,compared:[]}}},
+        {make:text,model:text,maxDamage:text,sort:text,limit:number,maxPrice:number,drivetrain:text,minYear:number,maxYear:number}],
+      ["match_models",{ok:true,models:[{make:"Toyota",model:"Corolla",listings:4,pick:{id:"D1-2020",year:2020,price:15995,mileage:61000,mpg:34}}]},{maxPrice:number,limit:number,priority:text}],
+      ["compare_models",{ok:true,rows:[{ok:true,totalRecalls:3,totalComplaints:90},{ok:true,totalRecalls:4,totalComplaints:120}]},{items:{type:"array",items:{type:"object",properties:{make:text,model:text,year:number}}}}]
     ]) this.actions.register(scope,{name,description:name,effect:"read",
       inputSchema:{type:"object",properties,additionalProperties:false},
       execute:args=>{if (name==="search_listings") listingArgs.push(args);return result;}});
@@ -98,13 +101,16 @@ test("declining a VIN allows normal recommendations without contacting the partn
   assert.ok(reply.cars[0].catalogMatch);
   assert.ok(!files.some(url=>url.startsWith(partner)));
   assert.equal(calls.length,0);
-  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models","website_search_listings"]);
+  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_match_models","website_search_models","website_search_listings","website_compare_models"]);
   // The code asks for the suggested model inside the buyer's budget; the model never chose this read.
   assert.deepEqual(listingArgs,[{make:"Toyota",model:"Corolla",maxDamage:"minor",sort:"recommended",limit:3,maxPrice:18000}]);
   const {listings}=reply.cars[0];
   assert.equal(listings.total,4);
   assert.deepEqual(listings.results.map(r=>r.id),["D1-2020","D1-2019"]);
   assert.deepEqual(listings.filters,{make:"Toyota",model:"Corolla",damage:"mild",price:"18000"});
+  // The chosen car is checked live next to the year it was weighed against, before the answer is shown.
+  assert.equal(reply.cars[0].year,2020);
+  assert.deepEqual(reply.records.map(r=>[r.year,r.source,r.complaints]),[[2020,"live",90],[2019,"live",120]]);
 });
 
 test("a trim or year in the chat model's wording still gets the catalog check and listings",async t=>{
@@ -113,7 +119,7 @@ test("a trim or year in the chat model's wording still gets the catalog check an
   t.after(()=>{chatCars=[corolla];});
   const reply=await guideTurn({message:"Recommend a car that's easy to park."},{chat:true},"",record);
   assert.equal(reply.cars[0].catalogMatch,true);
-  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_search_models","website_search_listings"]);
+  assert.deepEqual(trace.map(e=>e.tool),["website_get_site_state","website_match_models","website_search_models","website_search_listings","website_compare_models"]);
   // The listing search uses the catalog name and drops a year the model was never sold in.
   assert.deepEqual(listingArgs,[{make:"Toyota",model:"Corolla",maxDamage:"minor",sort:"recommended",limit:3}]);
 });

@@ -22,6 +22,7 @@ import { DAMAGE_PRICE, LEVEL_LABELS, PARTS, PART_LABELS } from "./buyer/damage.j
 import { mpgText } from "./buyer/engines.js";
 import { bodyWorkText, diagramSvg } from "./buyer/damage-diagram.js";
 import { coverPhoto, fetchArticlePhotos, fetchGenerations, findModelArticle, generationForYear, rankGalleryFiles, yearInName } from "./gallery.js";
+import { loadListingData, photoOf, recordOf } from "./listing-card.js";
 import * as RB from "./research-brief.js";
 
 const MAX_PHOTOS = 12;
@@ -142,9 +143,30 @@ class ListingPage {
     this.renderCompare();
     this.renderPhotos();
     this.renderResearch();
+    void this.loadCounts();
     await this.resolveModel();
     void this.loadGallery();
     await this.loadResearch();
+  }
+
+  /** NHTSA counts that ship with the site: on screen at once, while the live records take seconds. */
+  async loadCounts() {
+    await loadListingData();
+    const r = recordOf(this.car);
+    if (!r) return;
+    this.counts = { date: r.date, recallSummary: { totalRecalls: r.recalls },
+      complaintSummary: { totalComplaints: r.complaints, crashes: r.crashes, fires: r.fires } };
+    this.renderSummary();
+    this.renderRecalls();
+  }
+
+  /** The live record, or the shipped counts until it loads and where it finds nothing they have. */
+  nhtsaSummaries() {
+    const live = this.report, ship = this.counts;
+    return {
+      recallSummary: live?.recallSummary?.totalRecalls ? live.recallSummary : ship?.recallSummary || live?.recallSummary,
+      complaintSummary: live?.complaintSummary?.totalComplaints ? live.complaintSummary : ship?.complaintSummary || live?.complaintSummary,
+    };
   }
 
   bind() {
@@ -249,11 +271,12 @@ class ListingPage {
     const crash = report && stars(overall)
       ? h("span", { class: "lp-inline" }, stars(overall), ` ${overall} / 5 overall`)
       : report ? missing(safety ? "Not rated by NHTSA" : "Not crash-tested by NHTSA") : unknown("");
-    const recalls = report?.recallSummary && has(report.recallSummary.totalRecalls)
-      ? plural(report.recallSummary.totalRecalls, "campaign")
+    const { recallSummary, complaintSummary } = this.nhtsaSummaries();
+    const recalls = recallSummary && has(recallSummary.totalRecalls)
+      ? plural(recallSummary.totalRecalls, "campaign")
       : report ? missing("Not on record") : unknown("");
-    const complaints = report?.complaintSummary && has(report.complaintSummary.totalComplaints)
-      ? plural(report.complaintSummary.totalComplaints, "complaint")
+    const complaints = complaintSummary && has(complaintSummary.totalComplaints)
+      ? plural(complaintSummary.totalComplaints, "complaint")
       : report ? missing("Not on record") : unknown("");
     const [concernText, tone] = CONCERN[report?.concern?.level] || [];
     const concern = concernText ? h("span", { class: `lp-badge is-${tone}` }, concernText) : report ? missing("Not rated") : unknown("");
@@ -280,10 +303,12 @@ class ListingPage {
     this.photoState = "loading";
     this.renderPhotos();
     try {
-      await App.page.loadPhotos();
+      await loadListingData();
       const cover = App.page.photoFor(this.make, model);
-      if (cover) {
-        this.photos = [coverPhoto(cover)];
+      // The photo this listing has on its card, so a click opens the same picture.
+      const own = coverPhoto(photoOf(this.car));
+      if (own) {
+        this.photos = [own];
         this.renderPhotos();
       }
       const brandName = this.brand?.name || this.car.claimed.make;
@@ -297,6 +322,7 @@ class ListingPage {
         const known = new Set(this.photos.map((p) => p.name));
         this.photos = [...this.photos, ...more.filter((p) => !known.has(p.name))].slice(0, MAX_PHOTOS);
         this.sortPhotos(model, year);
+        if (own) this.photos = [own, ...this.photos.filter((p) => p.name !== own.name)];
         this.article = article;
       }
       this.photoState = "ok";
@@ -362,7 +388,7 @@ class ListingPage {
       return btn;
     }));
     this.$("photo-credit").replaceChildren(
-      tag ? h("span", { class: "lp-tag" }, tag) : null,
+      tag ? h("span", { class: "lp-tag" }, tag) : "",
       "Photo of the model, not this car · ",
       main.credit ? h("a", { href: main.fileUrl, target: "_blank", rel: "noopener" }, main.credit) : "Credit not stated",
       this.photos.length > 1 ? ` · ${this.photoIndex + 1} of ${this.photos.length}` : ""
@@ -549,14 +575,13 @@ class ListingPage {
 
   renderRecalls() {
     const box = this.$("recalls-cards");
-    const r = this.report;
+    const r = this.report || this.counts;
     if (!r) {
       box.replaceChildren(h("div", { class: "lp-card lp-empty lp-span3" }, this.pending("recalls and complaints")));
       this.$("recalls-note").textContent = "";
       return;
     }
-    const recalls = r.recallSummary;
-    const complaints = r.complaintSummary;
+    const { recallSummary: recalls, complaintSummary: complaints } = this.nhtsaSummaries();
     const [concernText, tone] = CONCERN[r.concern?.level] || [];
     const recallText = recalls
       ? [recalls.parkItCount ? plural(recalls.parkItCount, "“park it” warning") : "", recalls.otaCount ? `${INT.format(recalls.otaCount)} fixed over the air` : ""].filter(Boolean).join(" · ") || "NHTSA recall campaigns for the model year."
@@ -572,11 +597,12 @@ class ListingPage {
         complaints && has(complaints.totalComplaints) ? h("p", { class: "lp-big" }, INT.format(complaints.totalComplaints)) : h("p", { class: "lp-big is-missing" }, "Not on record"),
         h("p", { class: "lp-card-text" }, complaintText || "Complaints filed with NHTSA for the model year.")),
       h("div", { class: `lp-card lp-concern${tone ? " is-" + tone : ""}` }, h("p", { class: "lp-card-label" }, "Overall concern"),
-        concernText ? h("p", { class: "lp-big" }, concernText) : h("p", { class: "lp-big is-missing" }, "Not rated"),
+        concernText ? h("p", { class: "lp-big" }, concernText) : h("p", { class: "lp-big is-missing" }, this.report ? "Not rated" : this.research === "loading" ? "Loading…" : "Could not load"),
         h("p", { class: "lp-card-text" }, r.concern?.flags?.[0] || (concernText ? "No serious warning signs in the public record." : "")),
         h("a", { class: "lp-btn lp-btn-primary", href: this.modelUrl || "./model.html" }, "Read all recalls and complaints"))
     );
-    this.$("recalls-note").textContent = "Counts cover every car of this model year, not this one. Popular models collect more complaints because more of them are on the road.";
+    this.$("recalls-note").textContent = "Counts cover every car of this model year, not this one. Popular models collect more complaints because more of them are on the road." +
+      (this.report ? "" : ` NHTSA counts as of ${this.counts.date}.`);
   }
 
   renderSpecs() {

@@ -2,6 +2,7 @@
  * Agent tools over the synthetic used-car listings (buyer/demo.js):
  *
  *   searchListings(args, cars)  many cars, short rows: filter, sort, page, plus a summary of all matches
+ *   matchModels(args, cars)  many models, one row each: the car the agent would pick, mpg, NHTSA counts
  *   getListing(args, cars)      one car, full record: VIN, every repainted or replaced panel, engine,
  *                               and how its price compares with the same model in neighbouring years
  *
@@ -15,6 +16,7 @@ export const BODY_STYLES = ["SUV", "SEDAN", "HATCHBACK", "COUPE", "CONVERTIBLE",
 export const DRIVETRAINS = ["FWD", "RWD", "AWD", "4WD"];
 export const FUELS = ["Gasoline", "Hybrid", "Plug-in hybrid", "Electric"];
 export const SORTS = ["recommended", "price_asc", "price_desc", "year_desc", "mileage_asc", "mpg_desc"];
+export const PRIORITIES = ["balanced", "fuel", "reliability", "fuel_and_reliability"];
 const DEFAULT_LIMIT = 8;
 const MAX_LIMIT = 20;
 const NOTE = "Synthetic hackathon sample listings from a fictional dealer, not real cars for sale. Drivetrain, engine and damage are what the seller states.";
@@ -103,11 +105,91 @@ function filters(args, cars = []) {
   return f;
 }
 
-// "recommended": newer and less driven first. 15,000 miles count as about one model year,
-// a damage step as half a year; the cheaper car wins a tie.
-const score = (c) => c.claimed.year - c.mileage / 15000 - LEVELS.indexOf(c.damageLevel) * 0.5;
+// How good a car is, counted in model years: 10,000 miles weigh as much as one model year, minor
+// damage as one and a half, and every repainted or replaced panel a little more.
+const DAMAGE_YEARS = { none: 0, minor: 1.5, moderate: 4, major: 7 };
+const workedPanels = (c) => { const { repainted, replaced } = panels(c.bodyWork); return repainted.length + replaced.length; };
+const condition = (c) => c.claimed.year - c.mileage / 10000 - (DAMAGE_YEARS[c.damageLevel] ?? 0) - workedPanels(c) * 0.1;
+// "recommended": the best condition first; the cheaper car wins a tie.
+export const byRecommended = (a, b) => condition(b) - condition(a) || a.askingPrice - b.askingPrice;
+
+/** Listings of the same model within one model year of this car, the car included. */
+const similarCars = (c, cars) => cars.filter((x) => x.claimed.make === c.claimed.make && x.claimed.model === c.claimed.model && Math.abs(x.claimed.year - c.claimed.year) <= 1);
+const usd = (n) => "$" + Math.round(n).toLocaleString("en-US");
+const whole = (n) => Math.round(n).toLocaleString("en-US");
+
+/** Owner complaints per year on the road, so an older model year is not worse only for being older. */
+const complaintRate = (r) => r.complaints / Math.max(1, Number(r.date.slice(0, 4)) - r.year + 1);
+
+// Fuel for five years of average US driving (12,000 miles a year) at about $3.20 a gallon.
+const fiveYearFuel = (mpg) => (60000 / mpg) * 3.2;
+const mpgOf = (c) => c.engine?.mpg?.combined || null;
+
+/**
+ * The one listing to look at first, with the facts behind the choice. Every match is weighed:
+ * its condition (above), its price (10% cheaper counts as one model year), five years of fuel against
+ * the usual mpg of the matches (counted like price, at most two model years), and what NHTSA has on
+ * its model year against the other model years among the matches: twice the owner complaints a year
+ * count as 0.7 model years, a "do not drive" or "park outside" recall as half a year.
+ * @param record (car) => NHTSA record of its model year or null, see nhtsa-record.js
+ */
+function choose(matches, cars, record) {
+  const nhtsa = new Map(matches.map((c) => { const r = record(c); return [c, r && { ...r, year: c.claimed.year }]; }));
+  const rates = [...new Map([...nhtsa.values()].filter(Boolean).map((r) => [r.year, complaintRate(r)])).values()].sort((a, b) => a - b);
+  const usual = median(rates);
+  const usualMpg = median(matches.map(mpgOf).filter(Boolean).sort((a, b) => a - b));
+  // No mpg figure (electric, or not tested by EPA) counts neither for nor against a car.
+  const fuel = (c) => (mpgOf(c) ? Math.max(-2, Math.min(2, ((fiveYearFuel(mpgOf(c)) - fiveYearFuel(usualMpg)) / c.askingPrice) * 10)) : 0);
+  const worth = (c) => {
+    const r = nhtsa.get(c);
+    // Ten complaints are added on both sides, so small counts do not swing the choice.
+    const doublings = r ? Math.log2((complaintRate(r) + 10) / (usual + 10)) : 0;
+    return condition(c) - Math.log(c.askingPrice) * 10 - fuel(c) - Math.max(-2, Math.min(2, doublings)) * 0.7 - (r?.urgent ? 0.5 : 0);
+  };
+  const ranked = matches.map((c) => ({ c, value: worth(c) })).sort((a, b) => b.value - a.value || a.c.id.localeCompare(b.c.id));
+  const { c } = ranked[0];
+
+  const reasons = [{ none: "no damage", minor: "only minor damage" }[c.damageLevel] || `${c.damageLevel} damage, priced in`];
+  const near = similarCars(c, cars);
+  if (near.length > 2) {
+    const price = median(near.map((x) => x.askingPrice).sort((a, b) => a - b));
+    const miles = median(near.map((x) => x.mileage).sort((a, b) => a - b));
+    const percent = Math.round((c.askingPrice / price - 1) * 100);
+    const fewer = Math.round((miles - c.mileage) / 1000) * 1000;
+    if (fewer >= 3000) reasons.push(`${whole(fewer)} fewer miles than similar cars`);
+    else if (fewer <= -10000) reasons.push(`${whole(-fewer)} more miles than similar cars`);
+    reasons.push(Math.abs(percent) < 3 ? "a usual price for its age" : `${Math.abs(percent)}% ${percent < 0 ? "under" : "over"} the median price of ${near.length} similar cars`);
+  }
+  if (mpgOf(c)) {
+    const more = mpgOf(c) - usualMpg;
+    reasons.push(`${mpgOf(c)} mpg${Math.abs(more) >= 2 ? `, ${Math.abs(more)} ${more > 0 ? "more" : "less"} than the usual ${usualMpg} here` : ""}`);
+  }
+  const r = nhtsa.get(c);
+  // The best car of another model year, and what choosing this one gains and costs.
+  const other = ranked.find((x) => x.c.claimed.year !== c.claimed.year)?.c;
+  let insteadOf = null;
+  if (other) {
+    const than = nhtsa.get(other);
+    const parts = [];
+    const miles = other.mileage - c.mileage, price = other.askingPrice - c.askingPrice;
+    if (Math.abs(miles) >= 1000) parts.push(`${whole(Math.abs(miles))} ${miles > 0 ? "fewer" : "more"} miles`);
+    if (Math.abs(price) >= 100) parts.push(`${usd(Math.abs(price))} ${price > 0 ? "less" : "more"}`);
+    if (other.damageLevel !== c.damageLevel) parts.push(LEVELS.indexOf(c.damageLevel) < LEVELS.indexOf(other.damageLevel) ? "less damage" : "more damage");
+    const mpg = mpgOf(c) && mpgOf(other) ? mpgOf(c) - mpgOf(other) : 0;
+    if (Math.abs(mpg) >= 2) parts.push(`${Math.abs(mpg)} mpg ${mpg > 0 ? "better" : "worse"}`);
+    if (r && than && r.complaints !== than.complaints) parts.push(`${r.complaints < than.complaints ? "fewer" : "more"} owner complaints for its year`);
+    insteadOf = { ...row(other), compared: parts };
+  }
+  return {
+    ...row(c),
+    reasons,
+    nhtsa: r && { modelYear: r.year, recalls: r.recalls, doNotDriveOrParkOutside: r.urgent, ownerComplaints: r.complaints, asOf: r.date },
+    insteadOf,
+  };
+}
+
 const SORTERS = {
-  recommended: (a, b) => score(b) - score(a) || a.askingPrice - b.askingPrice,
+  recommended: byRecommended,
   price_asc: (a, b) => a.askingPrice - b.askingPrice || b.claimed.year - a.claimed.year,
   price_desc: (a, b) => b.askingPrice - a.askingPrice,
   year_desc: (a, b) => b.claimed.year - a.claimed.year || a.askingPrice - b.askingPrice,
@@ -132,8 +214,9 @@ function summarize(list) {
  * website_search_listings. Every filter is optional; all given filters must match.
  * @param {object} args see the action's inputSchema in site-actions.js
  * @param {Array} cars the listing objects (buyerCars)
+ * @param {Function} record NHTSA record of a car's model year (nhtsa-record.js), for the pick
  */
-export function searchListings(args = {}, cars = []) {
+export function searchListings(args = {}, cars = [], record = () => null) {
   const active = filters(args, cars);
   const tests = Object.values(active);
   const matches = cars.filter((c) => tests.every((t) => t(c)));
@@ -154,8 +237,10 @@ export function searchListings(args = {}, cars = []) {
     more: offset + results.length < matches.length,
     results,
   };
-  if (matches.length) out.summary = summarize(matches);
-  else if (tests.length) {
+  if (matches.length) {
+    out.summary = summarize(matches);
+    if (sort === "recommended") out.pick = choose(matches, cars, record);
+  } else if (tests.length) {
     // Which single filter, if dropped, would bring cars back: lets the agent suggest what to relax.
     out.relax = Object.keys(active)
       .map((name) => ({ filter: name, matches: cars.filter((c) => Object.entries(active).every(([k, t]) => k === name || t(c))).length }))
@@ -170,6 +255,59 @@ export function searchListings(args = {}, cars = []) {
     }
   }
   return out;
+}
+
+// Owner complaints a year on the road, for how common the model is among the listings (a stand-in for
+// sales, which NHTSA does not publish). Model years under three years old have had no time to collect any.
+function complaintLoad(own, record) {
+  const years = new Map(own.map((c) => [c.claimed.year, c]));
+  const rates = [];
+  for (const [year, c] of years) {
+    const r = record(c);
+    const age = r ? Number(r.date.slice(0, 4)) - year : 0;
+    if (age >= 3 && age <= 14) rates.push(complaintRate({ ...r, year }));
+  }
+  if (rates.length < 3) return null;
+  return median(rates.sort((a, b) => a - b)) / (own.length / years.size);
+}
+
+/**
+ * website_match_models: which models to consider for a buyer's needs, before choosing a car.
+ * One row per model that has a matching listing: the car the agent would pick (the same choice as
+ * searchListings with sort "recommended"), its mpg and NHTSA's counts for its model year.
+ * Order: how common the model is, how many match, and how new and little driven the pick is;
+ * priority "fuel" puts mpg first, "reliability" the models with few owner complaints for how common they are.
+ */
+export function matchModels(args = {}, cars = [], record = () => null) {
+  const active = filters({ maxDamage: "minor", ...args }, cars);
+  const tests = Object.values(active);
+  const priority = PRIORITIES.includes(args.priority) ? args.priority : "balanced";
+  const rows = [];
+  for (const own of Map.groupBy(cars, (c) => c.claimed.make + "|" + c.claimed.model).values()) {
+    const matches = own.filter((c) => tests.every((t) => t(c)));
+    if (!matches.length) continue;
+    const { id, make, model, bodyStyle, year, price, mileage, claimedDrivetrain, fuel, mpg, damage, nhtsa, url } = choose(matches, own, record);
+    const car = matches.find((c) => c.id === id);
+    const known = record(car);
+    // Electric cars have no mpg and need a charger, so they come up when asked for or on other merits.
+    const economy = mpg || 22;
+    const load = priority.includes("reliability") ? complaintLoad(own, record) : null;
+    const score = Math.log2(1 + matches.length) + Math.log2(1 + own.length) + condition(car) / 8 +
+      (priority.includes("fuel") ? economy / 4 : economy / 20) -
+      (priority.includes("reliability") ? Math.log2((load ?? 60) + 2) * 1.5 : 0) - (known?.urgent ? 1 : 0);
+    rows.push({ score, row: { make, model, bodyStyle, listings: matches.length, pick: { id, year, price, mileage, claimedDrivetrain, fuel, mpg, damage, url }, nhtsa } });
+  }
+  rows.sort((a, b) => b.score - a.score || a.row.model.localeCompare(b.row.model));
+  const limit = Math.min(MAX_LIMIT, Math.max(1, int(args.limit) ?? 12));
+  return {
+    ok: true,
+    synthetic: true,
+    note: NOTE + " mpg is an estimate from EPA lab tests. NHTSA counts cover every US car of the pick's model year; popular models collect more.",
+    filters: Object.keys(active),
+    priority,
+    total: rows.length,
+    models: rows.slice(0, limit).map((r) => r.row),
+  };
 }
 
 /**
