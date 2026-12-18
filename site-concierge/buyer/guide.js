@@ -594,6 +594,10 @@ export function setupGuide($,config,openTools,signInResult) {
   $("resetChat").onclick=()=>{
     thread.replaceChildren();turns=[];files.clear();typedVin="";
     $("guideVin").value=input.value="";
+    globalThis.dispatchEvent?.(new CustomEvent("yourownauto:clear-picks"));
+    try {
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith("carproof.hero.picks.v1:")) sessionStorage.removeItem(k);
+    } catch {}
     attachments(false);error();stage();remember();updateButtons();resize();input.focus();
   };
 

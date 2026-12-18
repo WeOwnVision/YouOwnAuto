@@ -259,6 +259,32 @@ test("hero podium: every brand exists, slots rotate, car images and fallbacks ar
   assert.match(html, /<link rel="preload" as="image"[^>]*href="\.\/assets\/suv\.webp"/);
 });
 
+test("hero panel picks persist and restore per path in sessionStorage", async (t) => {
+  const { heroPicksKey, saveHeroPicks, readHeroPicks } = await import("../hero.js");
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const prevLoc = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const map = new Map();
+  globalThis.sessionStorage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname: "/index.html" } });
+  t.after(() => {
+    if (prevStorage) Object.defineProperty(globalThis, "sessionStorage", prevStorage);
+    else delete globalThis.sessionStorage;
+    if (prevLoc) Object.defineProperty(globalThis, "location", prevLoc);
+    else delete globalThis.location;
+  });
+
+  assert.equal(heroPicksKey(), "carproof.hero.picks.v1:/");
+  const picks = [{ make: "Audi", model: "TT", filters: {} }, { make: "Audi", model: "A5", filters: {} }];
+  saveHeroPicks(picks, 1);
+  assert.deepEqual(readHeroPicks(), { picks, index: 1 });
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname: "/" } });
+  assert.deepEqual(readHeroPicks(), { picks, index: 1 });
+});
+
 test("All models page filters cards, credits photos and opens a report", async () => {
   VehicleResearch.catalogCache.clear();
   VehicleResearch.seedCatalog({

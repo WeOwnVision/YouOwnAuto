@@ -115,6 +115,33 @@ export const AGENT_INTENT_EVENT = "yourownauto:agent-intent";
 
 /** The Guide sends the cars it suggested as this event ({ detail: { picks, index, show } }), see showPicks(). */
 export const AGENT_PICKS_EVENT = "yourownauto:agent-picks";
+export const AGENT_PICKS_CLEAR_EVENT = "yourownauto:clear-picks";
+
+export function heroPicksKey() {
+  const path = (globalThis.location?.pathname || "/").replace(/\/index\.html$/, "/");
+  return `carproof.hero.picks.v1:${path}`;
+}
+
+export function saveHeroPicks(picks, index) {
+  try {
+    if (Array.isArray(picks) && picks.length) {
+      globalThis.sessionStorage?.setItem(heroPicksKey(), JSON.stringify({ picks, index }));
+    }
+  } catch {}
+}
+
+export function readHeroPicks() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(heroPicksKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.picks) || !parsed.picks.length) return null;
+    const index = Number.isInteger(parsed.index) ? Math.min(Math.max(0, parsed.index), parsed.picks.length - 1) : 0;
+    return { picks: parsed.picks, index };
+  } catch {
+    return null;
+  }
+}
 
 /** Typing speed of the agent line, in milliseconds per character. */
 const TYPE_MS = 18;
@@ -373,10 +400,17 @@ export class HeroShowcase {
     });
     window.addEventListener(AGENT_INTENT_EVENT, (event) => this.agentSelect(event.detail?.text));
     window.addEventListener(AGENT_PICKS_EVENT, ({ detail }) => void this.showPicks(detail?.picks, detail?.index, detail?.show));
-    if (intro) void this.playIntro().then(() => setTimeout(() => this.say(), 500));
+    window.addEventListener(AGENT_PICKS_CLEAR_EVENT, () => {
+      this.clearPick();
+      if (this.panel) this.panel.hidden = true;
+      this.renderBrands();
+    });
+    const restored = readHeroPicks();
+    if (restored) void this.showPicks(restored.picks, restored.index, false);
+    if (intro) void this.playIntro().then(() => setTimeout(() => { if (!this.agentBrand) this.say(); }, 500));
     else {
       this.settle(false);
-      this.say();
+      if (!this.agentBrand) this.say();
     }
   }
 
@@ -727,6 +761,7 @@ export class HeroShowcase {
     if (this.agentBrand) this.say(); // the line no longer names the pick
     this.agentBrand = null;
     this.selectedBrand = null;
+    try { globalThis.sessionStorage?.removeItem(heroPicksKey()); } catch {}
   }
 
   panelHead(text) {
@@ -829,6 +864,7 @@ export class HeroShowcase {
     if (this.brandSearch) this.brandSearch.value = "";
     this.selectedBrand = brand.make;
     this.agentBrand = brand;
+    saveHeroPicks(picks, index);
     this.renderBrands();
     const name = `${chosen.claimed.year} ${pick.make} ${pick.model}`;
     const asking = cardModule.money(chosen.askingPrice);
