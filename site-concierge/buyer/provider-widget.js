@@ -27,9 +27,68 @@ export function createProviderWidget({
   autoDefaultModel=false,
 }) {
   const keyStorageKey=storageKey+".key";
-  let manual=false,boundKey="",keyOrigin="",addressChanged=false,suggestions,lastAutoModel="";
+  const profilesStorageKey=storageKey+".profiles";
+  const profileKeysStorageKey=storageKey+".profileKeys";
+  const historyStorageKey=storageKey+".history";
+  let manual=false,boundKey="",keyOrigin="",addressChanged=false,suggestions,lastAutoModel="",switchingProvider=false;
   // Pin keys used on submit or displaced by an origin change, without caching typed prefixes.
   const origins=new Map();
+
+  function readMap(k) {
+    try {
+      const parsed=JSON.parse(sessionStorage.getItem(k) || "{}");
+      return parsed && typeof parsed==="object" && !Array.isArray(parsed)?parsed:{};
+    } catch {return {};}
+  }
+  function writeMap(k,value) {
+    try {
+      if (value && Object.keys(value).length) sessionStorage.setItem(k,JSON.stringify(value));
+      else sessionStorage.removeItem(k);
+    } catch {}
+  }
+  function saveProfile(id,url,modelId) {
+    if (!id) return;
+    const profiles=readMap(profilesStorageKey);
+    if (url || modelId) profiles[id]={baseUrl:url || "",model:modelId || ""};
+    else delete profiles[id];
+    writeMap(profilesStorageKey,profiles);
+  }
+  function saveProfileKey(id,origin,token) {
+    if (!id) return;
+    const saved=readMap(profileKeysStorageKey);
+    if (origin && token) saved[id]={origin,key:token};
+    else delete saved[id];
+    writeMap(profileKeysStorageKey,saved);
+  }
+  function dropProfileKeysForToken(token) {
+    if (!token) return;
+    const saved=readMap(profileKeysStorageKey);
+    let changed=false;
+    for (const [id,entry] of Object.entries(saved)) {
+      if (entry?.key===token) {delete saved[id];changed=true;}
+    }
+    if (changed) writeMap(profileKeysStorageKey,saved);
+  }
+  function recentModelsFor(id,token="") {
+    const history=readMap(historyStorageKey);
+    const items=Array.isArray(history[id])?history[id]:[];
+    return items.filter(m=>typeof m==="string" && m && !isKeyModel(m,token,...usedKeys));
+  }
+  function recordRecentModel(id,modelId,token="") {
+    if (!id || !modelId || isKeyModel(modelId,token,...usedKeys)) return;
+    const history=readMap(historyStorageKey);
+    const prev=Array.isArray(history[id])?history[id]:[];
+    history[id]=[modelId,...prev.filter(x=>x!==modelId)].slice(0,10);
+    writeMap(historyStorageKey,history);
+  }
+  function renderModelList(apiIds=[]) {
+    if (!list) return;
+    const token=key.value.trim();
+    const recent=recentModelsFor(select.value,token);
+    const seen=new Set(recent);
+    const merged=[...recent,...apiIds.filter(id=>!seen.has(id) && !isKeyModel(id,token,...usedKeys))];
+    list.replaceChildren(...merged.map(id=>new Option(id,id)));
+  }
 
   select.replaceChildren?.(...Object.entries(providers).map(([id,provider])=>new Option(provider.label,id)));
   if (!select.replaceChildren) {
@@ -45,12 +104,16 @@ export function createProviderWidget({
   }
   function persistKey(token) {
     try {token?sessionStorage.setItem(keyStorageKey,token):sessionStorage.removeItem(keyStorageKey);} catch {}
+    const url=currentBase();
+    const origin=url?new URL(url).origin:"";
+    saveProfileKey(select.value,origin,token);
   }
   function persistProvider(url,modelId) {
     try {
       if (url) sessionStorage.setItem(storageKey,JSON.stringify({baseUrl:url,model:modelId || ""}));
       else sessionStorage.removeItem(storageKey);
     } catch {}
+    saveProfile(select.value,url,modelId);
   }
   function maybeFillDefaultModel(id) {
     if (!autoDefaultModel) return;
@@ -88,7 +151,7 @@ export function createProviderWidget({
 
   function invalidate() {
     suggestions=undefined;
-    list?.replaceChildren();
+    renderModelList([]);
     error();
     const url=currentBase();
     identifyBase(url);
@@ -98,9 +161,14 @@ export function createProviderWidget({
         const origin=new URL(url).origin;
         if (boundKey && origin!==keyOrigin) {
           origins.set(boundKey,keyOrigin);
-          persistKey("");
+          if (!switchingProvider) {
+            dropProfileKeysForToken(boundKey);
+            saveProfileKey(select.value,"","");
+          }
+          try {sessionStorage.removeItem(keyStorageKey);} catch {}
         }
         if (token && origins.has(token) && origins.get(token)!==origin) {
+          dropProfileKeysForToken(token);
           key.value="";
           persistKey("");
           addressChanged=true;
@@ -122,11 +190,40 @@ export function createProviderWidget({
 
   select.onchange=()=>{
     manual=false;
+    switchingProvider=true;
     const id=select.value;
-    base.value=providers[id].baseUrl;
-    maybeFillDefaultModel(id);
+    const savedProfile=readMap(profilesStorageKey)[id];
+    const savedKeyEntry=readMap(profileKeysStorageKey)[id];
+    const nextUrl=savedProfile?.baseUrl || providers[id].baseUrl;
+    base.value=nextUrl;
+    if (savedProfile?.model) {
+      model.value=savedProfile.model;
+      lastAutoModel="";
+    } else {
+      model.value="";
+      lastAutoModel="";
+      maybeFillDefaultModel(id);
+    }
+    let nextOrigin="";
+    try {nextOrigin=nextUrl?new URL(normalizeBaseUrl(nextUrl)).origin:"";} catch {}
+    if (savedKeyEntry && (savedKeyEntry.key || savedProfile)) {
+      const k=savedKeyEntry.key || "";
+      if (!k || (nextOrigin && savedKeyEntry.origin===nextOrigin && (!origins.has(k) || origins.get(k)===nextOrigin))) {
+        key.value=k;
+        boundKey=k;
+        keyOrigin=nextOrigin;
+        addressChanged=false;
+      }
+    } else if (savedProfile && (!key.value || isLocalProvider(nextUrl))) {
+      if (boundKey && keyOrigin) origins.set(boundKey,keyOrigin);
+      key.value="";
+      boundKey="";
+      keyOrigin=nextOrigin;
+      addressChanged=false;
+    }
     persistProvider(currentBase(),model.value);
     invalidate();
+    switchingProvider=false;
   };
   base.oninput=()=>{
     const url=currentBase();
@@ -200,6 +297,7 @@ export function createProviderWidget({
   model.onfocus=async()=>{
     const url=currentBase();
     if (!url || suggestions || !list) return;
+    renderModelList([]);
     try {
       const token=normalizeKey(key.value);
       if (!canDiscover(url,token)) return;
@@ -208,7 +306,7 @@ export function createProviderWidget({
     const request=suggestions=providerModels(url,key.value);
     try {
       const ids=await request;
-      if (suggestions===request) list.replaceChildren(...ids.filter(id=>!isKeyModel(id,...usedKeys)).map(id=>new Option(id,id)));
+      if (suggestions===request) renderModelList(ids);
     } catch { /* Missing or mismatched credentials. Manual model entry still works. */ }
   };
 
@@ -260,6 +358,7 @@ export function createProviderWidget({
     try {providerConnection(custom.baseUrl,token);} catch(e) {key.focus();throw e;}
     persistProvider(custom.baseUrl,custom.model);
     persistKey(token);
+    recordRecentModel(select.value,custom.model,token);
     return {custom,key:token};
   }
   function setBusy(busy) {

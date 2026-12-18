@@ -500,4 +500,12 @@ test("shopping preferences mentioning fewer recalls and body style recommend car
   ]) {
     assert.equal(guidePlan({message:offTopic}),"answer",offTopic);
   }
+  const codingHistory=[
+    {role:"user",content:"yo"},
+    {role:"assistant",content:"Hey, welcome! What's your budget and what will the car mostly be used for?",clarification:false},
+    {role:"user",content:"yo teach me coding dude"},
+    {role:"assistant",content:"Start with Python. Back to cars though: what will this car mostly be used for?",clarification:true}
+  ];
+  assert.equal(guidePlan({message:"yo teach me coding dude",history:codingHistory.slice(0,2)}),"answer");
+  assert.equal(guidePlan({message:"i need python, also no cars i dont want any cars, just python coding",history:codingHistory}),"answer");
 });

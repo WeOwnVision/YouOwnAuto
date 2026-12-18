@@ -1069,3 +1069,42 @@ test("investigate accepts custom model mode with a keyless local provider",async
   assert.equal(outcome.status,"stopped");
   assert.equal(outcome.error,undefined);
 });
+
+test("provider widget remembers saved baseUrl, model, key and recent model suggestions when switching providers",async t=>{
+  const {mount}=setupUi(t,null);
+  t.mock.method(globalThis,"fetch",async (_url,options)=>options.method==="GET"
+    ?Response.json({data:[{id:"gpt-5.5"}]})
+    :completion(JSON.stringify(question)));
+  const $=mount();
+  selectChat($,"custom");
+
+  // Local provider setup on Other
+  chooseProvider($,"other");
+  enter($,"guideBaseUrl","http://127.0.0.1:8081/v1");
+  enter($,"guideCustomModel","Qwen4-35B-A3B");
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+
+  // Switch to OpenAI and test another model + key
+  chooseProvider($,"openai");
+  assert.equal($("guideBaseUrl").value,"https://api.openai.com/v1");
+  assert.equal($("guideCustomModel").value,"gpt-5.5");
+  enter($,"guideCustomModel","gpt-5.4");
+  enter($,"guideCustomKey","sk-proj-judge-key");
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+
+  // Switching back to Other restores local baseUrl, Qwen4-35B-A3B, and recent datalist option
+  chooseProvider($,"other");
+  assert.equal($("guideBaseUrl").value,"http://127.0.0.1:8081/v1");
+  assert.equal($("guideCustomModel").value,"Qwen4-35B-A3B");
+  assert.equal($("guideCustomKey").value,"");
+  assert.ok($("guideModelSuggestions").children.some(o=>o.value==="Qwen4-35B-A3B"));
+
+  // Switching back to OpenAI restores gpt-5.4, OpenAI key, and remembers gpt-5.4 in suggestions
+  chooseProvider($,"openai");
+  assert.equal($("guideBaseUrl").value,"https://api.openai.com/v1");
+  assert.equal($("guideCustomModel").value,"gpt-5.4");
+  assert.equal($("guideCustomKey").value,"sk-proj-judge-key");
+  assert.ok($("guideModelSuggestions").children.some(o=>o.value==="gpt-5.4"));
+});

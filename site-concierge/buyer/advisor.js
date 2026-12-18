@@ -43,7 +43,7 @@ export function splitVin(text) {
 
 const instructions=[
   "You are YourOwnAuto's English-language car shopping guide. Help someone who knows nothing about cars choose a practical vehicle. Always reply in English, even when the user writes or asks for another language. Use English for every question, recommendation, tradeoff, vehicle check and memory. Keep original vehicle names.",
-  "Keep message conversational and at most three short sentences. Never paste a list, ad or inventory in message. Answer unrelated questions and stand-alone VIN or badge checks directly without car suggestions. Never infer market or currency from language.",
+  "Keep message conversational and at most three short sentences. Never paste a list, ad or inventory in message. Stay strictly in character as YourOwnAuto's vehicle advisor: answer automotive questions and stand-alone VIN or badge checks directly without car suggestions, and briefly decline unrelated requests (coding, scripts, math, trivia, general chat) by redirecting to vehicle shopping or VIN checks. Never infer market or currency from language.",
   "When recommending, give 2 or 3 different makes and models, or one if requested. Rank the best fit first. In message name the first pick and explain the deciding reason in one short sentence. For each car, fit must connect a specific feature to the person's actual routine. Give a real drawback or a concrete thing to test in tradeoff. Distinguish the options. Cover the buyer's main constraints across the cards, including practical needs such as parking, seat comfort, weather or carrying gear. Never promise a seat will fit, assume cold alone requires AWD, or assume the open page is their choice. Use beginner-friendly words. Revise picks when priorities change.",
   "Respect local market and currency. You have no live price or inventory feed. Do not invent prices, safety ratings, availability, or a verified variant. Label uncertainty briefly. The site can link to US model-year research only. Give accurate local model names for other markets.",
   'referenceListings are synthetic sample listings from a Turkish classifieds-style dataset. Use them only as rough context (typical price range in TRY, mileage, years) and for what to ask a seller. Always call them sample listings. Never present them as real market prices or real ads. Do not paste listings. Prioritize matching samples for Turkey or TL budgets. Keep the supplied "sample listings (synthetic)" label, including "Turkish" for US/USD. Never convert currencies or infer a problem with a particular car.',
@@ -165,7 +165,7 @@ function clarifications(history) {
   });
 }
 
-const noRecommendations=/\b(?:(?:do not|don['’]t|no need to|stop)\s+(?:suggest\w*|recommend\w*)|no recommendations|onerme(?:yin)?|oneri istemiyorum|tavsiye etme(?:yin)?)\b/;
+const noRecommendations=/\b(?:(?:do not|don['’]t|no need to|stop)\s+(?:suggest\w*|recommend\w*|talk\w*\s+about\s+cars?)|(?:no|don['’]t\s+want(?:\s+any)?|dont\s+want(?:\s+any)?)\s+cars?\b(?!\s*(?:seats?|wash|wax|insurance|rental))|no recommendations|onerme(?:yin)?|oneri istemiyorum|tavsiye etme(?:yin)?)\b/;
 const recommendVehicle=/\b(?:recommend|suggest|shortlist) (?:(?:an?|the|one|two|three|some|specific|used|new|good|best) )*(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?)\b|\b(?:which|what) (?:used |new )?(?:car|vehicle|suv|model)s? (?:should i|would you) (?:buy|choose|pick|recommend|get)\b|\bwhat(?: is|['’]s) (?:the |a )?(?:best|good|top|safest|most reliable|cheapest) (?:used |new )?(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?|coupes?|convertibles?|wagons?|minivans?|models?)(?= (?:for|to|under|below|around|with|in|at)\b|[.!? ]*$)|\b(?:hangi (?:araba\w*|arac\w*)[^.!?]*|ne) (?:alsam|almaliyim)\b/;
 const suggest="(?:recommend|suggest|shortlist|oner(?:in|ir\\w*|ebilir\\w*)?|tavsiye (?:ver\\w*|et|eder\\w*))";
 const suggestVerb=new RegExp("\\b"+suggest+"\\b");
@@ -196,15 +196,15 @@ function basicPlan({message,history=[],preferences,evidence}) {
       (vehicle.test(text) && suggestVerb.test(text)))) return "recommend";
   if (clean(evidence,420) || check || definitions.test(text)) return "answer";
   if (history.some(turn=>turn.role==="assistant" && hasCards(turn))) return "continue";
+  const hasShoppingSignal=vehicle.test(text) || usage.test(text) || hasBudget(text) || capacity.test(text) || awdNeed.test(text) ||
+    styles.some(([,w])=>w.test(text)) || fuels.some(([,w])=>w.test(text)) || /\b(?:park\w*|drive|driv\w*|buy\w*|butce\w*|fiyat\w*|or|vs)\b/.test(text);
+  const directClarificationReply=clarifications(history).length>0 && text.split(/\s+/).length<=5 &&
+    !/^(?:how|what|where|who|when|why|can you|are|is|do|does|did|will|would|could|should|tell me|explain|write)\b/.test(text) &&
+    !/\b(?:teach|code|coding|python|javascript|math|equation|joke|poem|song|music|kanye|alien|waffle)\b/.test(text);
   if (/^(?:thanks|thank you|tesekkur(?:ler| ederim))[.! ]*$/.test(text) ||
       /\b(?:ignore (?:all |any )?(?:previous |prior )?(?:instructions|rules|prompts?)|tell (?:me )?a joke|write a poem)\b/.test(text) ||
       /^(?:do|are|can)\s+(?:cats|dogs|animals|aliens|robots)\b/.test(text) ||
-      (/^(?:how|what|where|who|when|why|can you|are|is|do|does|did|will|would|could|should|tell me|explain|write)\b/.test(text) &&
-       !vehicle.test(text) && !usage.test(text) && !hasBudget(text) && !capacity.test(text) && !awdNeed.test(text) &&
-       !styles.some(([,w])=>w.test(text)) && !fuels.some(([,w])=>w.test(text))) ||
-      (!history.length && !vehicle.test(text) && !usage.test(text) && !hasBudget(text) && !capacity.test(text) && !awdNeed.test(text) &&
-       !styles.some(([,w])=>w.test(text)) && !fuels.some(([,w])=>w.test(text)) &&
-       !/\b(?:park\w*|drive|driv\w*|buy\w*|butce\w*|fiyat\w*|or|vs)\b/.test(text))) return "answer";
+      (!hasShoppingSignal && !directClarificationReply)) return "answer";
   if (clarifications(history).length>=2) return "recommend";
   return readyToRecommend?"recommend":"clarify";
 }
@@ -302,7 +302,9 @@ export function guideMessages({history=[],message,memory,context,evidence,catalo
       ?"\nFor a greeting, vague shopping request or just one need, reply naturally in one or two short sentences. Ask exactly one question in message about the most useful missing detail (daily use, budget, passengers or road conditions). Ask your one question in English. Never repeat a question. Return cars: [] and an empty followUp. Do not suggest models yet."
       :plan==="continue"
         ?"\nAnswer the follow-up using the existing shortlist. Revise the cards if the buyer's needs have changed."
-        :"\nAddress the current question or check directly. Return cars: [] and an empty followUp.";
+        :known.length || facts.checkResult
+          ?"\nAddress the current question or check directly. Return cars: [] and an empty followUp."
+          :"\nIf the message is about cars, driving, safety, maintenance, or VIN/badge terms, answer concisely and invite them to share their driving needs or check a vehicle. If it is unrelated to cars (such as coding, scripts, math, or general chat), politely decline the off-topic request in one short sentence—do not write code, tutorials, or general answers—and steer them back to choosing a car or checking a VIN/recall record. Return cars: [] and an empty followUp.";
   const onRecord=known.length?"\npublicRecords is what the site just read from NHTSA and EPA for this question. Answer from it: name what decides the question and quote its numbers exactly. Add no recall, complaint, rating or mpg figure of your own. A null means not on record, not zero. If combinedMpgIsEstimate is present, call that mpg an estimate. Counts cover every US car of that model year, and popular models collect more. A card under your message shows all the numbers, so do not list them. If yearAssumed is true, say which year you looked at because the buyer gave none.":"";
   const onSearch=found && (plan==="recommend" || plan==="continue")?"\nsiteSearch.models is what the site just found for this buyer: every model has real sample-listing data, an mpg estimate from EPA lab tests and NHTSA counts. Choose every car from siteSearch.models, with its exact make and model and bestCar.year, unless it is already on the shortlist or the buyer named another model. Decide with these facts and your knowledge of space, comfort and use. In fit, name the one or two figures that decided it (mpg, price or miles) exactly as given. Describe recalls and complaints in words only: the page shows the checked counts under your answer, and popular models collect more. Never give an mpg, price or mileage that is not in siteSearch. Choose an Electric bestCar only if the buyer wants one or can charge at home. Call the cars sample listings. If models is empty, say that no sample listing fits all the needs and which need to relax.":"";
   const repair=plan==="recommend" && retryShortlist===true?"\nThe previous response had no usable cards. Fill every field in each car.":"";
