@@ -375,6 +375,8 @@ export function setupGuide($,config,openTools) {
     const photos=[...files.values()];
     if (!parsed.text && !vin && !photos.length) return input.focus();
     const text=parsed.vin?parsed.text.replaceAll("[VIN]","").trim():parsed.text;
+    // The home page's car stage listens: its agent turns to the body type this message asks for.
+    if (text) window.dispatchEvent(new CustomEvent("yourownauto:agent-intent",{detail:{text}}));
     const onlyVin=!!vin && !text && !photos.length;
     if (!onlyVin && !config?.chat && !key) {$("guideKey").focus();return error("Enter your OpenRouter key to use "+models[model]+".");}
     const display=text || (vin?"Check this VIN":photos.map(p=>p.label).join(" · "));

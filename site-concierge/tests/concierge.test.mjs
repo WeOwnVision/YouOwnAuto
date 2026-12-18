@@ -216,6 +216,19 @@ test("bundled catalog searches every brand by name, body type and year", async (
   VehicleResearch.catalogCache.clear();
 });
 
+test("hero agent: every body type has a line, and a Guide message picks the body type it asks for", async () => {
+  const { SEGMENTS, segmentForText } = await import("../hero.js");
+  for (const seg of SEGMENTS) assert.ok(seg.agentLine && seg.agentLine.length <= 100, seg.id);
+  const id = (text) => SEGMENTS[segmentForText(text)]?.id ?? null;
+  assert.equal(id("I drive my family around. "), "suv");
+  assert.equal(id("I commute in the city."), "kompakt");
+  assert.equal(id("Something fast and fun for weekends"), "spor");
+  assert.equal(id("A quiet, comfortable car for long highway drives"), "sedan");
+  assert.equal(id("Çocuklar ve köpek için geniş bir araba"), "suv");
+  assert.equal(segmentForText("What does this recall mean?"), -1);
+  assert.equal(segmentForText("scar"), -1, "keywords match whole words only");
+});
+
 test("hero podium: every brand exists, slots rotate, car images and fallbacks are wired", async () => {
   const { SEGMENTS, slotFor, orbitPose, ORBIT } = await import("../hero.js");
   const names = new Set(BRANDS.map((b) => b.name));

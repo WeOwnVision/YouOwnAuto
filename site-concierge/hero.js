@@ -20,6 +20,11 @@
  *
  * To add a body type (for example pickups), add an entry to SEGMENTS with its own image and
  * silhouette; the orbit spaces any number of cars evenly.
+ *
+ * The agent on the stage: under the cars the agent types one line about the body type in front.
+ * When someone writes to the Guide, the Guide sends the message here (the window event
+ * AGENT_INTENT_EVENT); segmentForText matches it to a body type by keywords, the agent turns the
+ * carousel to it and marks its pill "Agent". Choosing a body type yourself clears the mark.
  */
 import { BRANDS } from "./data/brands.js";
 
@@ -35,6 +40,9 @@ export const SEGMENTS = [
   {
     id: "suv",
     label: "SUV",
+    agentLine: "Room for the family, the dog and the weekend bags. I'll check which years held up.",
+    keywords: ["suv", "crossover", "family", "kids", "children", "baby", "dog", "camping", "snow", "off-road", "offroad",
+      "tow", "towing", "road trip", "space", "seats", "7-seat", "seven", "awd", "4x4", "aile", "cocuk", "çocuk", "köpek", "kamp", "kar"],
     image: "./assets/suv.webp",
     silhouette: "suv",
     catalogType: "mpv",
@@ -47,6 +55,9 @@ export const SEGMENTS = [
   {
     id: "sedan",
     label: "Sedan",
+    agentLine: "Quiet, comfortable and easy on fuel. I'll read every recall before you sign.",
+    keywords: ["sedan", "comfort", "comfortable", "quiet", "highway", "long drive", "long drives", "business", "work trips",
+      "reliable", "reliability", "smooth", "konfor", "sessiz", "otoyol", "uzun yol"],
     image: "./assets/sedan.webp",
     silhouette: "sedan",
     catalogType: "car",
@@ -59,6 +70,9 @@ export const SEGMENTS = [
   {
     id: "spor",
     label: "Sports",
+    agentLine: "Fast is fun. I'll show you which years spent more time at the dealer than on the road.",
+    keywords: ["sport", "sports", "sporty", "fast", "speed", "fun", "performance", "track", "coupe", "convertible",
+      "horsepower", "power", "exciting", "spor", "hızlı", "hizli", "eğlence", "eglence"],
     image: "./assets/spor.webp",
     silhouette: "sport",
     catalogType: "car",
@@ -70,6 +84,9 @@ export const SEGMENTS = [
   {
     id: "kompakt",
     label: "Compact",
+    agentLine: "Easy to park and cheap to run. I'll find the years with the fewest complaints.",
+    keywords: ["compact", "small", "city", "commute", "commuting", "park", "parking", "hatchback", "first car", "student",
+      "cheap", "budget", "economical", "mpg", "fuel", "şehir", "sehir", "küçük", "kucuk", "ilk araba", "ucuz", "ekonomik"],
     image: "./assets/kompakt.webp",
     silhouette: "compact",
     catalogType: "car",
@@ -82,6 +99,30 @@ export const SEGMENTS = [
   // { id: "pickup", label: "Pickup", image: "./assets/pickup.webp", silhouette: "suv", catalogType: "truck",
   //   brands: ["Ram", "Ford", "Chevrolet", "GMC", "Toyota", "Nissan", "Rivian", "Honda", "Jeep"] },
 ];
+
+/** The Guide sends each message the visitor writes as this window event ({ detail: { text } }). */
+export const AGENT_INTENT_EVENT = "yourownauto:agent-intent";
+
+/** Typing speed of the agent line, in milliseconds per character. */
+const TYPE_MS = 18;
+
+/**
+ * The body type a message asks for, by keywords (whole words or phrases, any case): the index in
+ * SEGMENTS with the most matches, or -1 when nothing matches. Ties go to the earlier body type.
+ */
+export function segmentForText(text) {
+  const words = ` ${String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ")} `;
+  let best = -1;
+  let bestScore = 0;
+  SEGMENTS.forEach((seg, i) => {
+    const score = (seg.keywords || []).filter((k) => words.includes(` ${k} `) || words.includes(` ${k}s `)).length;
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  });
+  return best;
+}
 
 /** Podium slot for a car `offset` places after the active one: 0 front, 2 right, 1 left, 3 far. */
 export function slotFor(offset, count) {
@@ -243,6 +284,10 @@ export class HeroShowcase {
     this.brandHeading = root.querySelector("#hero-brands-heading");
     this.panel = root.querySelector("#hero-brand-panel");
     this.live = root.querySelector("#podium-live");
+    this.agentLine = root.querySelector("#hero-agent");
+    this.agentText = this.agentLine?.querySelector(".hero-agent-text");
+    this.agentPick = -1; // the body type the agent chose, until the visitor chooses one
+    this.typing = 0;
     this.active = 0;
     this.rot = 0; // carousel position in places, fractional while turning
     this.target = 0; // where the current turn ends (not wrapped, so turns take the short way)
@@ -282,8 +327,47 @@ export class HeroShowcase {
       this.measure();
       this.render();
     });
-    if (intro) void this.playIntro();
-    else this.settle(false);
+    window.addEventListener(AGENT_INTENT_EVENT, (event) => this.agentSelect(event.detail?.text));
+    if (intro) void this.playIntro().then(() => setTimeout(() => this.say(), 500));
+    else {
+      this.settle(false);
+      this.say();
+    }
+  }
+
+  /** The agent types its line about the body type in front, quickly, one character at a time. */
+  say() {
+    if (!this.agentText) return;
+    clearTimeout(this.typing);
+    const line = this.segment.agentLine || "";
+    if (this.reducedMotion) {
+      this.agentText.textContent = line;
+      this.agentLine.classList.remove("is-typing");
+      return;
+    }
+    let shown = 0;
+    this.agentLine.classList.add("is-typing");
+    const step = () => {
+      shown += 1;
+      this.agentText.textContent = line.slice(0, shown);
+      if (shown < line.length) this.typing = setTimeout(step, TYPE_MS);
+      else this.typing = setTimeout(() => this.agentLine.classList.remove("is-typing"), 1200);
+    };
+    step();
+  }
+
+  /** A message to the Guide: the agent turns the carousel to the body type it asks for. */
+  agentSelect(text) {
+    const index = segmentForText(text);
+    if (index < 0) return;
+    if (index === this.active) {
+      this.agentPick = index;
+      this.place();
+      this.say();
+    } else {
+      this.select(index, { byAgent: true });
+    }
+    if (this.live) this.live.textContent = `Agent chose ${this.segment.label}. ${this.segment.agentLine}`;
   }
 
   get segment() {
@@ -434,14 +518,18 @@ export class HeroShowcase {
       car.setAttribute("aria-pressed", String(isActive));
       car.tabIndex = slot === 3 ? -1 : 0;
     });
-    this.pillButtons.forEach((pill, i) => pill.setAttribute("aria-pressed", String(i === this.active)));
+    this.pillButtons.forEach((pill, i) => {
+      pill.setAttribute("aria-pressed", String(i === this.active));
+      pill.classList.toggle("is-agent-pick", i === this.agentPick);
+    });
     this.root.dataset.segment = this.segment.id;
   }
 
-  select(index) {
+  select(index, { byAgent = false } = {}) {
     const n = SEGMENTS.length;
     const next = ((index % n) + n) % n;
     if (next === this.active) return;
+    this.agentPick = byAgent ? next : -1;
     // Turn the short way round: a car two places away on a four-car orbit turns forward.
     let places = (next - this.active + n) % n;
     if (places > n / 2) places -= n;
@@ -453,6 +541,7 @@ export class HeroShowcase {
     this.renderBrands();
     this.turnTo(this.target, TURN_MS + (Math.abs(places) - 1) * TURN_STEP_MS);
     if (this.live) this.live.textContent = `${this.segment.label} selected. ${this.visibleBrands().length} brands.`;
+    this.say();
   }
 
   rotate(step) {
