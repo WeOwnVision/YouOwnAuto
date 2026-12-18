@@ -26,7 +26,7 @@ export async function investigate({
   retryMissing=false, maxBatches=3, fetchPeer=fetch, targetId, sampleDealer=false, photoKind, inspectPhoto, enginePreference, allowDocuments=true
 }) {
   if (!consent?.gallery || !consent.listingVins || (model !== "local" && !consent.model)) throw Error("Permission is required.");
-  if (!["demo","live"].includes(mode) || !(model==="local" || Object.hasOwn(models,model))) throw Error("Unknown mode.");
+  if (!["demo","live"].includes(mode) || !(model==="local" || model==="custom" || Object.hasOwn(models,model))) throw Error("Unknown mode.");
   if (!Number.isInteger(maxBatches) || maxBatches<0 || maxBatches>4) throw Error("Invalid request limit.");
   if (photoKind && !["vin_photo","badge_photo"].includes(photoKind)) throw Error("Unknown photo type.");
   if (inspectPhoto && !consent.photo) throw Error("Photo permission is required.");

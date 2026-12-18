@@ -9,7 +9,7 @@ import { defaultModel } from "./policy.js";
 const byMake=Map.groupBy(buyerCars,c=>c.claimed.make);
 const years=[...new Set(buyerCars.map(c=>c.claimed.year))].sort((a,b)=>b-a);
 
-export function setupPhotos($,price,refresh) {
+export function setupPhotos($,price,refresh,{readerLabel,personalModel}={}) {
   const personal=()=>$("buyer").elements.side.value==="buyer";
   const engines=new EnginePicker($("engine"),$("manualEngine"));
   $("manualEngine").oninput=refresh;
@@ -75,7 +75,7 @@ export function setupPhotos($,price,refresh) {
     $("seller").classList.toggle("live",live);
     $("agentLabel").hidden=mine;
     $("reader").hidden=!mine;
-    $("readerName").textContent=withPhotos?"Qwen 3.8 Flash":"No photo needed";
+    $("readerName").textContent=withPhotos?(typeof readerLabel==="function"?readerLabel():"Qwen 3.8 Flash"):"No photo needed";
     $("retryLabel").hidden=mine;
     $("start").textContent=mine?(withPhotos?"Allow photo analysis →":"Review VIN →"):
       ({a:"Request VIN photo →",b:"Request AWD badge →",c:"Check listings →",custom:"Check dealer →"})[$("buyer").elements.branch.value];
@@ -174,7 +174,7 @@ export function setupPhotos($,price,refresh) {
     }
     return true;
   }
-  const model=()=>personal()?(images().length?defaultModel:"local"):$("model").value;
+  const model=()=>personal()?(images().length?(typeof personalModel==="function"?personalModel():defaultModel):"local"):$("model").value;
   return {render,validate,personal,selected:()=>car,engine:()=>engines.selected(car.claimed),model,syncLocation,
     get images(){return images();},get example(){return hasExample();}};
 }

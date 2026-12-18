@@ -3,6 +3,9 @@
   "version": "0.2.0",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "description": "Zero-dependency model-year vehicle research (NHTSA recalls, complaints, 5-star ratings, EPA MPG), VIN ClaimDiff, runtime peer resolver, and ProvenanceGuard for Open Agentic Web apps.",
   "main": "./index.js",
   "exports": {

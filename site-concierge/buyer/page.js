@@ -3,6 +3,8 @@ import { defaultModel,models } from "./policy.js";
 import { localConfig,services } from "./adapters.js";
 import { setupPhotos, sellerPhoto } from "./photo-controls.js";
 import { checkBuyerPhoto } from "./vision.js";
+import { createProviderWidget } from "./provider-widget.js";
+import { isLocalProvider, normalizeBaseUrl, providers } from "./providers.js";
 import { supported } from "../lib/vin-evidence.js";
 import { fuel } from "./fuel.js";
 import { auditPeerAvailable, auditNotConfigured } from "./networks.js";
@@ -10,6 +12,8 @@ import { ORIGINS } from "../lib/origins.config.js";
 import { activity, previews, sellerReply, personalDecision } from "./presentation.js";
 import { mountBuyer } from "./picker.js";
 import { finishGuideSignIn,setupGuide } from "./guide.js";
+import { loadTabByokSetup } from "../runtime/byok.js";
+import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
 
 const root=mountBuyer(document.getElementById("buyer-dock"));
 const $=id=>root.getElementById(id);
@@ -49,7 +53,6 @@ document.getElementById("open-buyer")?.addEventListener("click",openPanel);
 panel.addEventListener("toggle",()=>{
   const open=panel.matches(":popover-open");
   if (!open) {
-    $("key").value="";
     $("bar").hidden=true;
     $("guide").hidden=false;
   }
@@ -74,14 +77,77 @@ if (location.hash==="#buyer-check" || location.hash==="#car-guide") {
   history.replaceState(history.state,"",location.pathname+location.search);
 }
 for (const [id,label] of Object.entries(models)) $("model").add(new Option(label,id));
+$("model").add(new Option("Your own API","custom"));
 if (config?.models) $("model").value=defaultModel;
+
+function sellerError(message="") {
+  $("sellerProviderError").textContent=message;
+  $("sellerProviderError").hidden=!message;
+}
+let syncingProvider=false;
+const sellerProvider=createProviderWidget({
+  select:$("sellerProviderSelect"),
+  base:$("sellerBaseUrl"),
+  key:$("key"),
+  model:$("sellerCustomModel"),
+  list:$("sellerModelSuggestions"),
+  storageKey:"carproof.seller.v1.provider",
+  error:sellerError,
+  onUpdate:()=>{
+    if (syncingProvider) return;
+    if (sellerProvider.providerId()!=="openrouter" && $("model").value!=="custom") {
+      $("model").value="custom";
+    }
+    updateOptions();
+  },
+  autoDefaultModel:true,
+});
+
+try {
+  const hasStoredSeller=!!sessionStorage.getItem("carproof.seller.v1.provider");
+  const tabSetup=loadTabByokSetup();
+  if (!hasStoredSeller) {
+    if (tabSetup?.router && tabSetup?.key) {
+      const baseUrl=normalizeBaseUrl(tabSetup.router);
+      syncingProvider=true;
+      sellerProvider.loadSetup({baseUrl,model:tabSetup.model,key:tabSetup.key});
+      syncingProvider=false;
+      if (baseUrl!==OpenRouterConnect.ROUTER && !config?.models) $("model").value="custom";
+    } else {
+      syncingProvider=true;
+      $("sellerProviderSelect").value="openrouter";
+      $("sellerProviderSelect").onchange();
+      syncingProvider=false;
+    }
+  } else if (sellerProvider.providerId()!=="openrouter" && !config?.models) {
+    $("model").value="custom";
+  }
+} catch {}
+
+const activeModelChoice=()=>$("model").value;
+const activeVisionLabel=()=>activeModelChoice()==="custom" && sellerProvider.supportsVision()
+  ?(sellerProvider.currentModel() || providers[sellerProvider.providerId()]?.label || "Your vision model")
+  :"Qwen 3.8 Flash";
+
+$("model").onchange=()=>{
+  if ($("model").value!=="custom" && sellerProvider.providerId()!=="openrouter") {
+    syncingProvider=true;
+    $("sellerProviderSelect").value="openrouter";
+    $("sellerProviderSelect").onchange();
+    syncingProvider=false;
+  }
+  updateOptions();
+};
 
 function headline(tag,title,body,ok=false) {
   $("tag").textContent=tag;
   $("tag").className=ok?"status ok":"status";
   $("decision").replaceChildren(node("h3",title),node("p",body));
 }
-const photos=setupPhotos($,price,updateOptions);
+const photos=setupPhotos($,price,updateOptions,{
+  readerLabel:activeVisionLabel,
+  personalModel:()=>activeModelChoice()==="custom" && sellerProvider.supportsVision()?"custom":defaultModel,
+});
 panel.addEventListener("toggle",()=>{
   if (panel.matches(":popover-open") && !$("options").disabled) {
     photos.syncLocation();
@@ -93,8 +159,9 @@ function updateOptions() {
   const mine=photos.personal();
   $("sellerBudget").disabled=$("sellerDrive").disabled=mine;
   const model=photos.model();
+  const customMode=model==="custom";
   const branch=$("buyer").elements.branch.value;
-  const vision=mine?photos.images.length>0:model===defaultModel && photoRequest(branch);
+  const vision=mine?photos.images.length>0:(model===defaultModel || (customMode && sellerProvider.supportsVision())) && photoRequest(branch);
   photos.render();
   const peerAvailable=auditPeerAvailable(location.href);
   const mode=$("mode");
@@ -107,13 +174,14 @@ function updateOptions() {
   $("custom").hidden=!custom;
   $("url").disabled=$("dealerId").disabled=!custom;
   $("url").required=custom;
-  const needsDecisionKey=!mine && model!=="local" && !config?.models;
-  const needsPhotoKey=vision && !config?.vision;
+  const needsDecisionKey=!mine && model!=="local" && (customMode || !config?.models);
+  const needsPhotoKey=vision && (customMode || !config?.vision);
   $("auth").hidden=!needsDecisionKey && !needsPhotoKey;
-  $("key").required=!$("auth").hidden;
-  if ($("auth").hidden) $("key").value="";
-  const sharing=vision?"OpenRouter receives "+(mine && photos.images.length===2?"both photos":"the photo")+", including any visible VIN, for Qwen analysis. Charges may apply."
-    : model!=="local"?"OpenRouter gets a VIN-free summary. Charges may apply.":"";
+  $("sellerProvider").hidden=!customMode;
+  $("key").required=!$("auth").hidden && !isLocalProvider(sellerProvider.currentBase());
+  const providerName=customMode?(providers[sellerProvider.providerId()]?.label || "Your provider"):"OpenRouter";
+  const sharing=vision?providerName+" receives "+(mine && photos.images.length===2?"both photos":"the photo")+", including any visible VIN, for "+(customMode?activeVisionLabel():"Qwen")+" analysis. Charges may apply."
+    : model!=="local"?providerName+" gets a VIN-free summary. Charges may apply.":"";
   const sourceInfo=custom?"Query this dealer for listings and evidence. ":"Simulated dealer and records. ";
   const lookup=live?"Share up to 10 listing VINs with "+ORIGINS.auditNodeOrigin+" and NHTSA. ":custom?"Sample records. ":"";
   $("scope").textContent=mine?(sharing?sharing+" ":"")+"No seller contact. VIN lookup requires your approval."
@@ -135,7 +203,7 @@ function photoResult(doc) {
   const observed=doc.type==="vin_photo"?doc.transcription:doc.type==="badge"?doc.label+" badge":"Unreadable photo";
   const comment=doc.transcription && doc.comment?.includes(doc.transcription)
     ? doc.comment.replaceAll(doc.transcription,"…"+doc.transcription.slice(-4)) : doc.comment;
-  caption.append(node("small","Qwen 3.8 Flash · "+source),node("strong",observed),node("p",comment || ""));
+  caption.append(node("small",activeVisionLabel()+" · "+source),node("strong",observed),node("p",comment || ""));
   item.append(image,caption);
   $("photoResult").append(item);
   $("photoResult").hidden=false;
@@ -200,7 +268,7 @@ function startCheck() {
   $("scanArt").className=$("sampleCard").hidden?"":$("vehicleArt").className;
   matches(0,0);
   if (photos.personal()) {
-    $("count").textContent=photos.images.length?"Qwen 3.8 Flash":"Waiting for approval";
+    $("count").textContent=photos.images.length?activeVisionLabel():"Waiting for approval";
     setActivity(photos.images.length?"Reading your evidence":"Reviewing your VIN");
   } else setActivity("Finding eligible vehicles");
   $("activity").focus({preventScroll:true});
@@ -213,7 +281,7 @@ function show(e) {
     case "reading":
       if (photos.personal()) {
         showImage(photos.images[e.index]);
-        if (photos.images.length>1) $("count").textContent="Qwen 3.8 Flash · Photo "+(e.index+1)+" of "+photos.images.length;
+        if (photos.images.length>1) $("count").textContent=activeVisionLabel()+" · Photo "+(e.index+1)+" of "+photos.images.length;
       }
       break;
     case "photo":
@@ -364,7 +432,17 @@ $("buyer").onsubmit=async e=>{
   const custom=!mine && (branch==="custom" || checkedMode==="live");
   const vehicle=custom && branch!=="custom"?photos.selected():undefined;
   const enginePreference=$("sampleCard").hidden?undefined:photos.engine();
-  const api=services({branch,config,model:photos.model(),mode:checkedMode,key:$("key").value.trim(),
+  const selectedModel=photos.model();
+  let customProvider,authKey=$("key").value.trim();
+  if (selectedModel==="custom") {
+    try {
+      ({custom:customProvider,key:authKey}=sellerProvider.read());
+    } catch (err) {
+      sellerError(err.message);
+      return;
+    }
+  }
+  const api=services({branch,config,model:selectedModel,key:authKey,custom:customProvider,mode:checkedMode,
     url:custom?$("url").value.trim():"",targetId:custom?$("dealerId").value.trim():photos.selected().id,
     vehicle,
     photoKind:mine?undefined:photoRequest(branch),
@@ -373,7 +451,6 @@ $("buyer").onsubmit=async e=>{
       showImage(image);
       return image;
     }});
-  $("key").value="";
   startCheck();
   try {
     if (mine) {

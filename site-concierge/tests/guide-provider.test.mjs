@@ -4,11 +4,14 @@ import { askGuide, guideMessages, guideModel, validateProvider } from "../buyer/
 import { defaultModel, freeModel, models } from "../buyer/policy.js";
 import { finishGuideSignIn, setupGuide } from "../buyer/guide.js";
 import { decideWithKey } from "../buyer/agent.js";
+import { services } from "../buyer/adapters.js";
 import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
+import { OtariConnect } from "../runtime/otari-connect.js";
 import { getSelectedByokProfile,loadTabByokSetup,saveTabByokSetup } from "../runtime/byok.js";
 import { guideView } from "../buyer/guide-view.js";
 import { readWithKey } from "../buyer/vision.js";
-import { resetOpenRouterModelsForTest } from "../buyer/providers.js";
+import { investigate } from "../buyer/flow.js";
+import { providers, providerForKey, resetOpenRouterModelsForTest } from "../buyer/providers.js";
 import { StubDocument } from "./stub_document.mjs";
 import { StubOption } from "./stub_option.mjs";
 import { Engine } from "../runtime/engine.js";
@@ -333,7 +336,7 @@ test("a tab set up for another router cannot supply an OpenRouter credential",as
   assert.equal(api.mock.callCount(),0);
 });
 
-test("connected photos use Qwen with the tab key, including alongside a custom chat provider",async t=>{
+test("connected photos use Qwen with the tab key, including alongside a text-only custom chat provider",async t=>{
   const {mount}=setupUi(t,null);
   saveTabByokSetup({router:OpenRouterConnect.ROUTER,key:connectedToken});
   const $=mount();
@@ -345,9 +348,9 @@ test("connected photos use Qwen with the tab key, including alongside a custom c
   });
   $("chatModel").value="custom";
   $("chatModel").onchange();
-  $("guideBaseUrl").value=custom.baseUrl;
-  $("guideCustomModel").value=custom.model;
-  $("guideCustomKey").value=token;
+  chooseProvider($,"deepseek");
+  $("guideCustomModel").value="deepseek-chat";
+  $("guideCustomKey").value="sk-deepseek-fixture";
   await $("demoPair").onclick();
   assert.equal($("guideError").textContent,"");
   assert.equal($("guideAuth").hidden,true);
@@ -359,7 +362,7 @@ test("connected photos use Qwen with the tab key, including alongside a custom c
     assert.equal(JSON.parse(photo.body).model,defaultModel);
     assert.ok(!photo.body.includes(connectedToken));
   }
-  assert.equal(requests[2].headers.Authorization,"Bearer "+token);
+  assert.equal(requests[2].headers.Authorization,"Bearer sk-deepseek-fixture");
   assert.ok(!JSON.stringify(requests[2]).includes(connectedToken));
 });
 
@@ -395,15 +398,15 @@ test("short keys embedded in memory never enter tab history or the next provider
   enter($,"guideCustomKey","abc123");
   await sendMessage($);
   assert.equal(api.mock.callCount(),1);
-  assert.ok(!JSON.stringify([...saved]).includes("abc123"));
+  assert.ok(!String(saved.get("carproof.guide.v1") || "").includes("abc123"));
   selectChat($,freeModel);
   enter($,"guideKey",connectedToken);
   await sendMessage($);
   assert.ok(!api.mock.calls.at(-1).arguments[1].body.includes("abc123"));
-  assert.ok(!JSON.stringify([...saved]).includes("abc123"));
+  assert.ok(!String(saved.get("carproof.guide.v1") || "").includes("abc123"));
 });
 
-test("photo-only OAuth returns to the custom chat and keeps local history off OpenRouter",async t=>{
+test("photo-only OAuth returns to a text-only custom chat and keeps local history off OpenRouter",async t=>{
   const {mount,saved}=setupUi(t,null);
   t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
   t.mock.method(OpenRouterConnect,"connect",async()=>{});
@@ -415,8 +418,9 @@ test("photo-only OAuth returns to the custom chat and keeps local history off Op
   });
   const $=mount();
   selectChat($,"custom");
-  chooseProvider($,"ollama");
-  enter($,"guideCustomModel","local-chat");
+  chooseProvider($,"deepseek");
+  enter($,"guideCustomKey","sk-deepseek-fixture");
+  enter($,"guideCustomModel","deepseek-chat");
   await sendMessage($,"I commute locally with my kid");
   await $("demoPair").onclick();
   await $("guideConnect").onclick();
@@ -426,7 +430,7 @@ test("photo-only OAuth returns to the custom chat and keeps local history off Op
   assert.equal(saved.get("carproof.guide.v1.model"),"custom");
   await sendMessage(back);
   assert.equal(posts.length,2);
-  assert.ok(posts.every(([url])=>url.startsWith("http://localhost:11434/")));
+  assert.ok(posts.every(([url])=>url.startsWith("https://api.deepseek.com/")));
   assert.match(posts[1][1],/commute locally/);
 });
 
@@ -441,7 +445,8 @@ test("model fields reject active secrets and key prefixes before storage, labels
     await sendMessage($);
     assert.equal(api.mock.callCount(),0);
     assert.equal($("guideCustomModel").value,"");
-    assert.ok(!JSON.stringify([...saved]).includes(id));
+    assert.ok(!String(saved.get("carproof.guide.v1.provider") || "").includes(id));
+    assert.ok(!String(saved.get("carproof.guide.v1") || "").includes(id));
     assert.equal($("thread").children.length,0);
     assert.ok(!$("guideError").textContent.includes(id));
   }
@@ -547,7 +552,7 @@ test("the shared model picker also supports fenced Gemma decisions without struc
   assert.equal("reasoning" in body,false);
 });
 
-test("custom UI separates photo credentials and restores only the provider, label and chat",async t=>{
+test("custom UI routes vision through custom vision providers, falls back to OpenRouter for text-only providers, and persists key in tab session",async t=>{
   const {mount,saved}=setupUi(t);
   const routerKey="openrouter-photo-test-key";
   const api=t.mock.method(globalThis,"fetch",async (url,options)=>{
@@ -556,9 +561,9 @@ test("custom UI separates photo credentials and restores only the provider, labe
       assert.equal(options.headers.Authorization,"Bearer "+routerKey);
       return completion(JSON.stringify({kind:"badge",badge:"AWD"}));
     }
-    assert.equal(options.headers.Authorization,"Bearer "+token);
-    assert.ok(!options.body.includes("data:image/"));
-    return completion(JSON.stringify(question));
+    const expectedToken=url.includes("api.deepseek.com")?"sk-deepseek-test":token;
+    assert.equal(options.headers.Authorization,"Bearer "+expectedToken);
+    return completion(JSON.stringify(url.includes("provider.example") && options.body.includes("data:image/")?{kind:"badge",badge:"AWD"}:question));
   });
   const $=mount();
   const picker=$("chatModel");
@@ -582,25 +587,35 @@ test("custom UI separates photo credentials and restores only the provider, labe
   assert.equal($("guideError").textContent,"");
   assert.equal(api.mock.calls[0].arguments[0],"https://provider.example/v1/chat/completions");
   assert.equal($("thread").children.at(-1).children[0].textContent,custom.model);
-  assert.ok(!JSON.stringify([...saved]).includes(token));
+  assert.ok(!String(saved.get("carproof.guide.v1") || "").includes(token));
+  await $("demoPair").onclick();
+  assert.equal($("guideAuth").hidden,true);
+  assert.match($("privacy").textContent,/reads photos/);
+  await send();
+  assert.equal(api.mock.callCount(),6);
+  // Switch to a text-only provider (DeepSeek): photos fall back to OpenRouter.
+  chooseProvider($,"deepseek");
+  enter($,"guideCustomModel","deepseek-chat");
+  enter($,"guideCustomKey","sk-deepseek-test");
   await $("demoPair").onclick();
   assert.equal($("guideAuth").hidden,false);
   assert.match($("guideError").textContent,/separate OpenRouter key/);
   await send();
-  assert.equal(api.mock.callCount(),3); // One chat request and two sample images, no vision call.
+  assert.equal(api.mock.callCount(),8); // Two sample images fetched, no vision call without OpenRouter key.
   $("guideKey").value=routerKey;
   await send();
-  assert.equal(api.mock.callCount(),6);
-  assert.match(api.mock.calls[5].arguments[1].body,/AWD badge/);
-  assert.doesNotMatch(JSON.stringify([...saved]),new RegExp(token+"|"+routerKey));
+  assert.equal(api.mock.callCount(),11);
+  assert.match(api.mock.calls[10].arguments[1].body,/AWD badge/);
   const restored=mount();
   assert.equal(restored("chatModel").value,"custom");
-  assert.equal(restored("guideBaseUrl").value,"https://provider.example/v1");
-  assert.equal(restored("guideCustomModel").value,custom.model);
-  assert.equal(restored("guideCustomKey").value,"");
+  assert.equal(restored("guideBaseUrl").value,"https://api.deepseek.com");
+  assert.equal(restored("guideCustomModel").value,"deepseek-chat");
+  assert.equal(restored("guideCustomKey").value,"sk-deepseek-test");
   assert.equal(restored("guideProvider").hidden,false);
   assert.equal(restored("guideAuth").hidden,true);
-  assert.equal(restored("thread").children.at(-1).children[0].textContent,custom.model);
+  assert.equal(restored("thread").children.at(-1).children[0].textContent,"deepseek-chat");
+  restored("guideDisconnect").onclick();
+  assert.equal(restored("guideCustomKey").value,"");
 });
 
 test("hosted chat without hosted vision offers a Qwen key for a preset model",async t=>{
@@ -751,12 +766,12 @@ test("changing provider cannot rebind a previous key through a cosmetic input ev
   assert.equal(api.mock.callCount(),1);
 });
 
-test("the provider picker fills the base, respects manual URLs and prevents wrong-host discovery and chat",async t=>{
+test("the provider picker fills the base, auto-switches strict prefixes and prevents wrong-host discovery and chat",async t=>{
   const {mount}=setupUi(t);
   const api=t.mock.method(globalThis,"fetch",async()=>assert.fail("No key should leave the browser"));
   const $=mount();
   selectChat($,"custom");
-  assert.equal($("guideProviderSelect").children.length,11);
+  assert.equal($("guideProviderSelect").children.length,13);
   chooseProvider($,"openai");
   assert.equal($("guideBaseUrl").value,"https://api.openai.com/v1");
   enter($,"guideCustomKey","sk-proj-ambiguous");
@@ -764,20 +779,31 @@ test("the provider picker fills the base, respects manual URLs and prevents wron
   enter($,"guideCustomKey","sk-ant-claude-fixture");
   assert.equal($("guideProviderSelect").value,"anthropic");
   assert.equal($("guideBaseUrl").value,"https://api.anthropic.com");
+  enter($,"guideCustomKey","otk_v1_eu_sample");
+  assert.equal($("guideProviderSelect").value,"otari_eu");
+  assert.equal($("guideBaseUrl").value,"https://eu.api.otari.ai/api/v1");
+  enter($,"guideCustomKey","otk_sample");
+  assert.equal($("guideProviderSelect").value,"otari");
+  assert.equal($("guideBaseUrl").value,"https://api.otari.ai/api/v1");
+  // Even when a custom URL was typed, pasting a strict vendor key auto-switches cleanly.
   chooseProvider($,"other");
   assert.equal($("guideBaseUrl").value,"");
-  enter($,"guideBaseUrl","https://api.openai.com/v1");
+  enter($,"guideBaseUrl","https://custom-proxy.example/v1");
   enter($,"guideCustomKey","xai-sensitive-fixture");
-  assert.equal($("guideBaseUrl").value,"https://api.openai.com/v1");
-  await $("guideCustomModel").onfocus();
+  assert.equal($("guideProviderSelect").value,"xai");
+  assert.equal($("guideBaseUrl").value,"https://api.x.ai/v1");
+  // An unprefixed key stays on the typed URL; forcing a strict key onto a mismatched URL is blocked.
+  chooseProvider($,"openai");
+  enter($,"guideCustomKey","");
+  $("guideCustomKey").value="xai-fresh-mismatch";
   enter($,"guideCustomModel","test-chat");
   await sendMessage($);
   assert.equal(api.mock.callCount(),0);
   assert.match($("guideError").textContent,/key belongs to xAI/);
-  assert.doesNotMatch($("guideError").textContent,/sensitive-fixture/);
+  assert.doesNotMatch($("guideError").textContent,/fresh-mismatch/);
 });
 
-test("model focus loads 200 sorted suggestions once, invalidates on key change and permits manual entry after failure",async t=>{
+test("model focus loads 200 sorted suggestions once, invalidates on key change, preserves key across reload, and permits manual entry after failure",async t=>{
   const {mount,saved}=setupUi(t);
   const first="xai-first-fixture",second="xai-second-fixture";
   const data=Array.from({length:205},(_,i)=>({id:"model-"+String(204-i).padStart(3,"0")}));
@@ -817,9 +843,9 @@ test("model focus loads 200 sorted suggestions once, invalidates on key change a
   assert.equal(api.mock.calls[2].arguments[0],"https://api.x.ai/v1/chat/completions");
   const restored=mount();
   assert.equal(restored("guideProviderSelect").value,"xai");
-  assert.equal(restored("guideCustomKey").value,"");
+  assert.equal(restored("guideCustomKey").value,second);
   assert.equal(restored("guideCustomModel").value,"grok-example");
-  for (const secret of [first,second]) assert.ok(!JSON.stringify([...saved]).includes(secret));
+  assert.ok(!String(saved.get("carproof.guide.v1") || "").includes(second));
 });
 
 test("a key entered before the base is bound to its first discovery origin, even if discovery fails",async t=>{
@@ -915,4 +941,131 @@ test("interleaved check turns cannot evict the two clarification turns from plan
   assert.equal(api.mock.callCount(),1);
   assert.equal($("guideError").textContent,"");
   assert.match($("thread").children.at(-1).children[1].textContent,/A compact option/);
+});
+
+test("standalone Guide surfaces provider selector, prefills non-OpenRouter tab BYOK setup, and supports Otari chat & vision",async t=>{
+  const {mount}=setupUi(t,null);
+  t.mock.method(OtariConnect,"isAvailable",()=>true);
+  const otariKey="otk_test_mozilla_otari";
+  saveTabByokSetup({router:OtariConnect.ROUTER,model:OtariConnect.MODEL,key:otariKey});
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (url instanceof URL) return new Response("sample",{headers:{"Content-Type":"image/jpeg"}});
+    calls.push({url,headers:options.headers,body:JSON.parse(options.body)});
+    return completion(JSON.stringify(options.body.includes("data:image/")?{kind:"badge",badge:"AWD"}:question));
+  });
+  const $=mount();
+  assert.equal($("guideQuickProvider").hidden,false);
+  assert.equal($("guideQuickProviderSelect").value,"otari");
+  assert.equal($("chatModel").value,"custom");
+  assert.equal($("guideProvider").hidden,false);
+  assert.equal($("guideBaseUrl").value,OtariConnect.ROUTER);
+  assert.equal($("guideCustomModel").value,OtariConnect.MODEL);
+  assert.equal($("guideCustomKey").value,otariKey);
+  assert.equal($("guideAuth").hidden,true);
+  assert.equal($("guideOtariConnect").hidden,true);
+  await $("demoPair").onclick();
+  assert.equal($("guideAuth").hidden,true);
+  await sendMessage($,"Is this AWD?");
+  assert.equal(calls.length,3);
+  for (const call of calls) {
+    assert.equal(call.url,OtariConnect.ROUTER+"/chat/completions");
+    assert.equal(call.headers.Authorization,"Bearer "+otariKey);
+  }
+  // Switching quick provider clears key requirement for Otari Connect visibility when key is empty.
+  $("guideDisconnect").onclick();
+  assert.equal($("guideOtariConnect").hidden,false);
+  $("guideQuickProviderSelect").value="openrouter";
+  $("guideQuickProviderSelect").onchange();
+  assert.notEqual($("chatModel").value,"custom");
+});
+
+test("model.onfocus does not prematurely bind keys into usedKeys before submission",async t=>{
+  const {mount}=setupUi(t,null);
+  const api=t.mock.method(globalThis,"fetch",async (_url,options)=>options.method==="GET"
+    ?Response.json({data:[{id:"gpt-5.5"}]})
+    :completion(JSON.stringify(question)));
+  const $=mount();
+  selectChat($,"custom");
+  chooseProvider($,"openai");
+  const focusKey="sk-proj-focus-only";
+  enter($,"guideCustomKey",focusKey);
+  await $("guideCustomModel").onfocus();
+  // Because model.onfocus did not permanently bind into usedKeys, a non-key model check works cleanly
+  // and switching to a different key/provider still works when submitted.
+  enter($,"guideCustomModel","gpt-5.5");
+  await sendMessage($);
+  assert.equal(api.mock.callCount(),2);
+  assert.equal(api.mock.calls[1].arguments[0],"https://api.openai.com/v1/chat/completions");
+});
+
+test("readWithKey and Seller tools support Otari, Anthropic, Gemini, OpenAI, and generic sk- keys on DeepSeek",async t=>{
+  assert.equal(providerForKey("otk_v1_eu_abc"),"otari_eu");
+  assert.equal(providerForKey("otk_abc"),"otari");
+  assert.equal(providerForKey("sk-ant-abc"),"anthropic");
+  assert.equal(providerForKey("sk-or-abc"),"openrouter");
+  assert.equal(providerForKey("sk-proj-abc"),"openai");
+  assert.equal(providerForKey("sk-generic"),"openai");
+  assert.equal(providerForKey("sk-generic",{strict:true}),undefined);
+
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    calls.push({url,headers:options.headers,body:JSON.parse(options.body)});
+    if (url.startsWith("https://api.anthropic.com/")) {
+      const text=options.body.includes('"type":"image"')
+        ?JSON.stringify({kind:"badge",badge:"AWD",comment:"Anthropic badge."})
+        :JSON.stringify({action:"stop",reason:"Anthropic decision."});
+      return Response.json({content:[{type:"text",text}],usage:{}});
+    }
+    return completion(options.body.includes("image_url")
+      ?JSON.stringify({kind:"badge",badge:"AWD",comment:"Vision badge."})
+      :JSON.stringify({action:"stop",reason:"Provider decision."}));
+  });
+
+  // Anthropic multimodal + decision via Seller tools services()
+  const anthropicApi=services({
+    branch:"a",
+    model:"custom",
+    key:"sk-ant-test-only",
+    custom:{baseUrl:providers.anthropic.baseUrl,model:"claude-sonnet-4-6"},
+    mode:"demo",
+  });
+  const doc=await anthropicApi.read("data:image/jpeg;base64,/9j/4AAQ");
+  assert.equal(doc.type,"badge");
+  assert.equal(doc.label,"AWD");
+  const decision=await anthropicApi.decide({allowed:["stop"]});
+  assert.equal(decision.action,"stop");
+  assert.equal(calls[0].url,"https://api.anthropic.com/v1/messages");
+  assert.equal(calls[0].headers["x-api-key"],"sk-ant-test-only");
+  assert.equal(calls[0].body.messages[0].content[0].type,"image");
+  assert.equal(calls[1].url,"https://api.anthropic.com/v1/messages");
+
+  // Otari vision + decision
+  const otariDoc=await readWithKey("data:image/jpeg;base64,/9j/4AAQ","otk_test_only",{baseUrl:providers.otari.baseUrl,model:OtariConnect.MODEL});
+  assert.equal(otariDoc.label,"AWD");
+  assert.equal(calls[2].url,OtariConnect.ROUTER+"/chat/completions");
+
+  // Generic sk- key allowed on DeepSeek without false OpenAI host mismatch
+  const deepseekDecision=await decideWithKey("custom",{allowed:["stop"]},"sk-deepseek-key",{baseUrl:providers.deepseek.baseUrl,model:"deepseek-chat"});
+  assert.equal(deepseekDecision.action,"stop");
+  assert.equal(calls[3].url,"https://api.deepseek.com/chat/completions");
+});
+
+test("investigate accepts custom model mode with a keyless local provider",async t=>{
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    assert.equal(url,"http://127.0.0.1:8081/v1/chat/completions");
+    const state=JSON.parse(JSON.parse(options.body).messages[1].content);
+    return completion(JSON.stringify({action:"stop",reason:"Stopping for local test."}));
+  });
+  const api=services({
+    branch:"a",
+    model:"custom",
+    key:"",
+    custom:{baseUrl:"http://127.0.0.1:8081/v1",model:"Qwen4-35B-A3B"},
+    mode:"demo",
+  });
+  const outcome=await investigate({...api,consent:{gallery:true,listingVins:true,model:true,photo:false},approveNew:()=>false});
+  assert.equal(outcome.model,"custom");
+  assert.equal(outcome.status,"stopped");
+  assert.equal(outcome.error,undefined);
 });

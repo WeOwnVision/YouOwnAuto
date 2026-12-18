@@ -89,7 +89,19 @@
 }
 @keyframes guide-pulse { 50% { transform: translateY(-3px); opacity: .35; } }
 #attachBox, #vinApproval { margin: 4px 16px 6px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; }
-#attachBox, #guideProvider, #guideAuth, #guideError, #staged, #privacy { flex: none; }
+#attachBox, #guideSettings, #guideError, #staged { flex: none; }
+#guideSettings { border-top: 1px solid var(--line); margin-top: 2px; }
+#guideSettingsSummary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 20px; cursor: pointer; list-style: none; font-size: 12px; font-weight: 500; color: var(--ink-2);
+}
+#guideSettingsSummary::-webkit-details-marker { display: none; }
+#guideSettingsSummary:hover { background: var(--canvas); color: var(--ink); }
+#guideSettingsLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guide-chevron { display: grid; place-items: center; flex: none; transition: transform .15s ease; }
+.guide-chevron svg { width: 16px; height: 16px; }
+#guideSettings[open] .guide-chevron { transform: rotate(180deg); }
+.guide-settings-body { display: flex; flex-direction: column; padding-bottom: 2px; }
 .attach-head, .attach-footer, #numberBox, .approval-buttons { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 #guide #hideAttach { width: 27px; height: 27px; }
 .attachment-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 8px 0; }
@@ -108,7 +120,7 @@
 #guide #staged button { display: flex; align-items: center; background: white; border: 1px solid var(--line); border-radius: 8px; gap: 6px; padding: 5px 8px; font-size: 12px; }
 #staged img { width: 38px; height: 28px; object-fit: cover; border-radius: 4px; }
 #staged b { font-size: 18px; line-height: 1; }
-#guideRouterField, #guideAuth, #guideConnect, #guideConnection { flex: none; margin: 4px 20px; }
+#guideQuickProvider, #guideRouterField, #guideAuth, #guideConnect, #guideOtariConnect, #guideConnection { flex: none; margin: 4px 20px; }
 #guideConnection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; }
 #guideConnection button { color: var(--accent); background: transparent; border: 0; padding: 5px 0; text-decoration: underline; }
 #guideProvider { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 20px; }
@@ -133,7 +145,7 @@
   #guide .attachment-actions button { flex-direction: column; font-size: 12px; }
   #attachBox { margin-inline: 9px; padding: 9px; }
   #privacy { margin-inline: 15px; }
-  #guideProvider, #guideRouterField { margin-inline: 15px; }
+  #guideProvider, #guideRouterField, #guideQuickProvider { margin-inline: 15px; }
   .attach-footer small { font-size: 10px; }
   .bubble.answer { padding-right: 0; }
 }

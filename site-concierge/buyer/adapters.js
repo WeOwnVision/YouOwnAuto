@@ -4,7 +4,7 @@ import { defaultModel,localDecision } from "./policy.js";
 import { decideWithKey } from "./agent.js";
 import { readWithKey } from "./vision.js";
 import { checkResponse,modelUsage } from "./model-response.js";
-import { normalizeKey } from "./providers.js";
+import { normalizeKey, providerSupportsVision } from "./providers.js";
 
 // Only the configured audit site receives VINs. Each batch uses a fresh request ID.
 export async function sendLive(vins,signal,record) {
@@ -25,7 +25,7 @@ export async function localConfig() {
   return null;
 }
 
-export function services({config,branch,model,key,mode,url,targetId,photoKind,resolvePhoto,vehicle}) {
+export function services({config,branch,model,key,custom,mode,url,targetId,photoKind,resolvePhoto,vehicle}) {
   async function hostedResult(response,fallback) {
     let data;
     try {
@@ -37,15 +37,17 @@ export function services({config,branch,model,key,mode,url,targetId,photoKind,re
     if (data?.usage) data.usage=modelUsage(model,{cost:data.usage.cost,total_tokens:data.usage.tokens});
     return data;
   }
+  const customVision=model==="custom" && !!custom?.baseUrl && !!custom?.model && providerSupportsVision(custom.baseUrl);
+  const canReadPhoto=model===defaultModel || customVision;
   async function read(image) {
-    if (model!==defaultModel) throw Error("Select Qwen 3.8 Flash to read a photo.");
-    if (!config?.vision) return readWithKey(image,key);
+    if (!canReadPhoto) throw Error("Select a vision-capable model (such as Qwen 3.8 Flash or your own vision API) to read a photo.");
+    if (!config?.vision) return readWithKey(image,key,customVision?custom:undefined);
     const r=await fetch("./api/buyer/photo",{method:"POST",redirect:"error",signal:AbortSignal.timeout(110000),
       headers:{"Content-Type":"application/json"},body:JSON.stringify({image})});
     return hostedResult(r,"Photo service unavailable.");
   }
-  const decide = model==="local" ? localDecision : !config?.models
-    ? state=>decideWithKey(model,state,key)
+  const decide = model==="local" ? localDecision : (model==="custom" || !config?.models)
+    ? state=>decideWithKey(model,state,key,model==="custom"?custom:undefined)
     : async state=>{
       const r=await fetch("./api/buyer/decision",{method:"POST",redirect:"error",
         headers:{"Content-Type":"application/json"},body:JSON.stringify({model,state})});
@@ -56,7 +58,7 @@ export function services({config,branch,model,key,mode,url,targetId,photoKind,re
     const payload=gallery(new URL(address).pathname,options.body && JSON.parse(options.body));
     return payload ? Response.json(payload) : new Response(null,{status:404});
   } : fetch;
-  const inspectPhoto=photoKind && model===defaultModel && resolvePhoto
+  const inspectPhoto=photoKind && canReadPhoto && resolvePhoto
     ? async (doc,car)=>read(await resolvePhoto(doc,car)) : undefined;
   const bodyStyle=(url?vehicle:carById.get(targetId))?.bodyStyle || "SUV";
   const {year,make,model:vehicleModel}=vehicle?.claimed || {};

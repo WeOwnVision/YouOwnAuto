@@ -20,20 +20,26 @@ test("OpenRouter IDs require one vendor, one model, an optional suffix and at mo
   assert.throws(()=>guideModel(router.openRouterModel),/available chat model/);
 });
 
-test("the provider table includes the native Claude base, OpenAI-compatible endpoints, Ollama and Other",()=>{
+test("the provider table includes Otari, native Claude base, OpenAI-compatible endpoints, Ollama and Other",()=>{
   assert.deepEqual(Object.fromEntries(Object.entries(providers).map(([id,p])=>[id,p.baseUrl])),{
+    otari:"https://api.otari.ai/api/v1",otari_eu:"https://eu.api.otari.ai/api/v1",
     xai:"https://api.x.ai/v1",groq:"https://api.groq.com/openai/v1",openai:"https://api.openai.com/v1",
     gemini:"https://generativelanguage.googleapis.com/v1beta/openai",mistral:"https://api.mistral.ai/v1",
     deepseek:"https://api.deepseek.com",together:"https://api.together.xyz/v1",openrouter:"https://openrouter.ai/api/v1",
     ollama:"http://localhost:11434/v1",anthropic:"https://api.anthropic.com",other:""
   });
   assert.equal(providers.anthropic.label,"Anthropic (Claude)");
+  assert.equal(providers.otari.label,"Otari (Mozilla.ai)");
 });
 
-test("only distinctive API key prefixes identify a provider",()=>{
-  for (const [prefix,id] of Object.entries({"xai-":"xai","gsk_":"groq","sk-or-":"openrouter","AIza":"gemini","AQ.":"gemini","sk-ant-":"anthropic"}))
+test("distinctive API key prefixes identify each provider and strict mode skips generic sk-",()=>{
+  for (const [prefix,id] of Object.entries({"otk_":"otari","otk_v1_eu_":"otari_eu","xai-":"xai","gsk_":"groq","sk-or-":"openrouter","AIza":"gemini","AQ.":"gemini","sk-ant-":"anthropic","sk-proj-":"openai","sk-svcacct-":"openai"})) {
     assert.equal(providerForKey(prefix+"fixture"),id);
-  for (const prefix of ["sk-","sk-proj-","other","XAI-","AQx",""]) assert.equal(providerForKey(prefix),undefined);
+    assert.equal(providerForKey(prefix+"fixture",{strict:true}),id);
+  }
+  assert.equal(providerForKey("sk-fixture"),"openai");
+  assert.equal(providerForKey("sk-fixture",{strict:true}),undefined);
+  for (const prefix of ["other","XAI-","AQx",""]) assert.equal(providerForKey(prefix),undefined);
 });
 
 test("known keys cannot go to a different origin through discovery, custom chat or the router picker",async t=>{

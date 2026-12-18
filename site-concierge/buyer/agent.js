@@ -1,5 +1,7 @@
-import { models, openRouterChatUrl, prompt } from "./policy.js";
-import { checkKeyHost } from "./providers.js";
+import { models, prompt } from "./policy.js";
+import { checkKeyHost, normalizeKey, providerConnection, providers } from "./providers.js";
+import { validateProvider } from "./advisor.js";
+import { anthropicBody, anthropicError, anthropicText } from "./anthropic.js";
 import { modelUsage,openRouterError,openRouterOptions,parseModelJson } from "./model-response.js";
 
 export function decisionMessages(state) {
@@ -30,23 +32,49 @@ export function parseDecision(content, state, token) {
 }
 
 // Optional direct BYOK for static deployments. The key is never stored or included in receipts.
-export async function decideWithKey(model, state, key) {
-  key=checkKeyHost(openRouterChatUrl,key);
-  if (!Object.hasOwn(models,model) || !key) throw Error("Check your model and OpenRouter key.");
-  const response=await fetch(openRouterChatUrl,{
-    method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
-    signal:AbortSignal.timeout(45000),
-    headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
-    body:JSON.stringify({model,messages:decisionMessages(state),max_tokens:4096,...openRouterOptions(model)})
-  }).catch(error=>{
-    if (error.name==="TimeoutError") throw Error("The model request timed out.");
-    throw Error("Could not reach OpenRouter.");
-  });
-  if (!response.ok) throw openRouterError(response.status,model);
+export async function decideWithKey(model, state, key, custom) {
+  const isCustom=model==="custom" || !!custom;
+  const target=isCustom?validateProvider(custom,normalizeKey(key)):null;
+  const targetModel=target?.model ?? model;
+  if (!isCustom && !Object.hasOwn(models,targetModel)) throw Error("Check your model and API key.");
+  const targetBase=target?.baseUrl ?? providers.openrouter.baseUrl;
+  const isOpenRouter=new URL(targetBase).origin===new URL(providers.openrouter.baseUrl).origin;
+  const {baseUrl,headers,anthropic}=providerConnection(targetBase,key);
+  const token=checkKeyHost(targetBase,key);
+  const endpoint=baseUrl+(anthropic?"/messages":"/chat/completions");
+  const messages=decisionMessages(state);
+  const label=isOpenRouter?"OpenRouter":new URL(baseUrl).host;
+  let jsonMode=isCustom && !anthropic;
+
+  async function post() {
+    const body=anthropic
+      ?anthropicBody(targetModel,messages)
+      :{model:targetModel,messages,max_tokens:4096,...(isCustom?(jsonMode?{response_format:{type:"json_object"}}:{}):openRouterOptions(targetModel))};
+    return fetch(endpoint,{
+      method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
+      signal:AbortSignal.timeout(45000),headers,body:JSON.stringify(body)
+    }).catch(error=>{
+      if (error.name==="TimeoutError") throw Error("The model request timed out.");
+      throw Error("Could not reach "+label+".");
+    });
+  }
+
+  let response=await post();
+  if (jsonMode && response.status===400) {
+    void response.body?.cancel().catch(()=>{});
+    jsonMode=false;
+    response=await post();
+  }
+  if (!response.ok) {
+    if (anthropic) throw await anthropicError(response);
+    if (isOpenRouter && !isCustom) throw openRouterError(response.status,targetModel);
+    throw Error(label+" is unavailable (HTTP "+response.status+").");
+  }
   try {
     const r=await response.json();
-    return {...parseDecision(r.choices?.[0]?.message?.content,state,key),usage:modelUsage(model,r.usage)};
+    const content=anthropic?anthropicText(r):r.choices?.[0]?.message?.content;
+    return {...parseDecision(content,state,token),usage:modelUsage(targetModel,r.usage)};
   } catch {
-    throw Error("OpenRouter did not return a valid model decision.");
+    throw Error(label+" did not return a valid model decision.");
   }
 }

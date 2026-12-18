@@ -15,7 +15,7 @@ test("two independent builds reproduce the browser module without individual lis
   const checkedIn=await readFile(new URL("../data/listing-refs.js",import.meta.url),"utf8");
   assert.equal(checkedIn.replaceAll("\r\n","\n"),first);
   assert.doesNotMatch(first,/"(?:vin|ilan_no|il|ilce|aciklama|baslik|id|expected|status)"\s*:/i);
-  const raw=await readFile(new URL("../data/listings-tr/listings.jsonl",import.meta.url),"utf8");
+  const raw=await readFile(new URL("../../tools/fixtures/listings-tr/listings.jsonl",import.meta.url),"utf8");
   for (const line of raw.trim().split(/\r?\n/)) {
     const row=JSON.parse(line);
     for (const key of ["vin","ilan_no","il","ilce","aciklama","baslik","id"])

@@ -113,9 +113,26 @@ export function mountBuyer(host) {
                 <input id="dealerId" maxlength="64" pattern="[a-zA-Z0-9_\\-]{1,64}" placeholder="First matching vehicle">
               </label>
             </div>
-            <label id="auth" hidden>OpenRouter key
-              <input type="password" id="key" autocomplete="off" placeholder="Sent only to OpenRouter">
-            </label>
+            <section id="auth" aria-label="AI provider settings" hidden>
+              <div class="pair">
+                <label>Provider
+                  <select id="sellerProviderSelect"></select>
+                </label>
+                <label>API key
+                  <input type="password" id="key" autocomplete="off" placeholder="Your provider’s key">
+                </label>
+              </div>
+              <div id="sellerProvider" class="pair" hidden>
+                <label>Base URL
+                  <input id="sellerBaseUrl" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="https://api.openai.com/v1">
+                </label>
+                <label>Model
+                  <input id="sellerCustomModel" list="sellerModelSuggestions" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Model ID">
+                  <datalist id="sellerModelSuggestions"></datalist>
+                </label>
+              </div>
+              <small id="sellerProviderError" role="alert" hidden></small>
+            </section>
             <label class="retry" id="retryLabel"><input type="checkbox" id="retry">Retry missing results once</label>
             <p id="scope"></p>
             <div class="actions">

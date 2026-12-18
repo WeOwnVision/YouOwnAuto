@@ -3,6 +3,9 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "description": "YourOwnAuto — two-origin Open Agentic Web vehicle model-year research site (NHTSA recalls, complaints, crash ratings, EPA MPG) with a cross-origin VIN audit node and ProvenanceGuard.",
   "scripts": {
     "sync": "node tools/sync_shared.mjs",
@@ -13,6 +16,7 @@
     "start:audit": "node tools/serve_site.mjs site-audit-node --port 8081 --open-as localhost",
     "test": "node --test \"site-concierge/tests/*.test.mjs\" \"site-audit-node/tests/*.test.mjs\"",
     "check:partner": "node tools/check_partner.mjs http://localhost:8081/carproof_audit_node --origin http://127.0.0.1:8080",
+    "check:networks": "node tools/build_networks.mjs --check",
     "build:networks": "node tools/build_networks.mjs",
     "build:catalog": "node tools/build_catalog.mjs",
     "build:listing-refs": "node tools/build_listing_refs.mjs",

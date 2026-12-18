@@ -1,18 +1,21 @@
 import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
+import { OtariConnect } from "../runtime/otari-connect.js";
 import { anthropicHeaders } from "./anthropic.js";
 
 export const providers=Object.freeze({
-  xai:{label:"xAI (Grok)",baseUrl:"https://api.x.ai/v1",prefixes:["xai-"]},
-  groq:{label:"Groq",baseUrl:"https://api.groq.com/openai/v1",prefixes:["gsk_"]},
-  openai:{label:"OpenAI",baseUrl:"https://api.openai.com/v1"},
-  gemini:{label:"Google Gemini",baseUrl:"https://generativelanguage.googleapis.com/v1beta/openai",prefixes:["AIza","AQ."]},
-  anthropic:{label:"Anthropic (Claude)",baseUrl:"https://api.anthropic.com",prefixes:["sk-ant-"]},
-  mistral:{label:"Mistral",baseUrl:"https://api.mistral.ai/v1"},
-  deepseek:{label:"DeepSeek",baseUrl:"https://api.deepseek.com"},
-  together:{label:"Together",baseUrl:"https://api.together.xyz/v1"},
-  openrouter:{label:"OpenRouter",baseUrl:OpenRouterConnect.ROUTER,prefixes:["sk-or-"]},
-  ollama:{label:"Ollama (local)",baseUrl:"http://localhost:11434/v1"},
-  other:{label:"Other",baseUrl:""}
+  otari:{label:"Otari (Mozilla.ai)",baseUrl:OtariConnect.ROUTER,prefixes:[OtariConnect.KEY_PREFIX],defaultModel:OtariConnect.MODEL,vision:true},
+  otari_eu:{label:"Otari EU (Mozilla.ai)",baseUrl:OtariConnect.EU_ROUTER,prefixes:[OtariConnect.EU_KEY_PREFIX],defaultModel:OtariConnect.MODEL,vision:true},
+  openrouter:{label:"OpenRouter",baseUrl:OpenRouterConnect.ROUTER,prefixes:[OpenRouterConnect.KEY_PREFIX],defaultModel:OpenRouterConnect.MODEL,vision:true},
+  openai:{label:"OpenAI",baseUrl:"https://api.openai.com/v1",prefixes:["sk-proj-","sk-svcacct-","sk-"],defaultModel:"gpt-5.5",vision:true},
+  anthropic:{label:"Anthropic (Claude)",baseUrl:"https://api.anthropic.com",prefixes:["sk-ant-"],defaultModel:"claude-sonnet-4-6",vision:true},
+  gemini:{label:"Google Gemini",baseUrl:"https://generativelanguage.googleapis.com/v1beta/openai",prefixes:["AIza","AQ."],defaultModel:"models/gemini-3.8-flash",vision:true},
+  groq:{label:"Groq",baseUrl:"https://api.groq.com/openai/v1",prefixes:["gsk_"],defaultModel:"openai/gpt-oss-120b",vision:true},
+  xai:{label:"xAI (Grok)",baseUrl:"https://api.x.ai/v1",prefixes:["xai-"],vision:true},
+  mistral:{label:"Mistral",baseUrl:"https://api.mistral.ai/v1",vision:true},
+  deepseek:{label:"DeepSeek",baseUrl:"https://api.deepseek.com",vision:false},
+  together:{label:"Together",baseUrl:"https://api.together.xyz/v1",vision:true},
+  ollama:{label:"Ollama (local)",baseUrl:"http://localhost:11434/v1",vision:true},
+  other:{label:"Other",baseUrl:"",vision:true}
 });
 
 export function normalizeKey(value="") {
@@ -23,8 +26,30 @@ export function normalizeKey(value="") {
   return token;
 }
 
-export function providerForKey(key) {
-  return Object.keys(providers).find(id=>providers[id].prefixes?.some(prefix=>key.startsWith(prefix)));
+export function providerForKey(key,{strict=false}={}) {
+  let bestId,bestLen=0;
+  for (const id of Object.keys(providers)) {
+    for (const prefix of providers[id].prefixes || []) {
+      if (strict && prefix==="sk-") continue;
+      if (key.startsWith(prefix) && prefix.length>bestLen) {
+        bestId=id;
+        bestLen=prefix.length;
+      }
+    }
+  }
+  return bestId;
+}
+
+export function providerByBaseUrl(baseUrl="") {
+  if (!baseUrl) return null;
+  let origin;
+  try {origin=new URL(baseUrl).origin;} catch {return null;}
+  return Object.entries(providers).find(([,p])=>p.baseUrl && new URL(p.baseUrl).origin===origin)?.[0] || null;
+}
+
+export function providerSupportsVision(baseUrl="") {
+  const id=providerByBaseUrl(baseUrl);
+  return id?providers[id].vision!==false:true;
 }
 
 export function isKeyModel(model,...keys) {
@@ -48,7 +73,7 @@ export function normalizeBaseUrl(value) {
 
 export function checkKeyHost(baseUrl,key) {
   const token=normalizeKey(key);
-  const id=providerForKey(token);
+  const id=providerForKey(token,{strict:true});
   if (id && new URL(baseUrl).origin!==new URL(providers[id].baseUrl).origin)
     throw Error("This key belongs to "+providers[id].label+". Check the provider and base URL.");
   return token;

@@ -24,7 +24,7 @@ export function modelUsage(model,usage) {
 // Inspect decoded strings before they are truncated, displayed or used by tools.
 export function checkResponse(value,keys) {
   if (typeof value==="string") {
-    for (const key of keys) if (key && value.includes(key)) throw Error("Unexpected credentials in response.");
+    for (const key of keys) if (key && key.length>=6 && value.includes(key)) throw Error("Unexpected credentials in response.");
   } else if (value && typeof value==="object") {
     for (const part of Object.values(value)) checkResponse(part,keys);
   }

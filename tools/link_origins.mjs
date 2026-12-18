@@ -10,13 +10,13 @@
 
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { buildNetworks } from "./build_networks.mjs";
 import { PartnerCheck } from "./check_partner.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONCIERGE_DIR = path.join(ROOT, "site-concierge");
 const HOCON_PATH = path.join(CONCIERGE_DIR, "carproof_concierge.hocon");
-const NET_JSON_PATH = path.join(CONCIERGE_DIR, "carproof_concierge.network.json");
 const MANIFEST_PATH = path.join(CONCIERGE_DIR, "agent-manifest.json");
 const ORIGINS_PATH = path.join(CONCIERGE_DIR, "lib", "origins.config.js");
 
@@ -62,23 +62,17 @@ export const ORIGINS = {
 `;
 await writeFile(ORIGINS_PATH, originsSource, "utf8");
 
-// 2. Update carproof_concierge.hocon and recompile carproof_concierge.network.json
+// 2. Update carproof_concierge.hocon and agent-manifest.json, then run the official network build
 const oldHocon = await readFile(HOCON_PATH, "utf8");
 const urlRegex = /https?:\/\/[^"\s]+\/carproof_audit_node/g;
 const newHocon = oldHocon.replace(urlRegex, auditNodeNetworkUrl);
 await writeFile(HOCON_PATH, newHocon, "utf8");
 
-const { parseHocon } = await import(pathToFileURL(path.join(CONCIERGE_DIR, "runtime", "hocon.js")).href);
-const compiledConfig = parseHocon(newHocon.replace(/\r\n/g, "\n"));
-await writeFile(NET_JSON_PATH, `${JSON.stringify(compiledConfig, null, 2)}\n`, "utf8");
-
-// 3. Update agent-manifest.json
 const manifest = JSON.parse(await readFile(MANIFEST_PATH, "utf8"));
 manifest.allowed_peers = [auditNodeOrigin];
-if (manifest.networks?.[0]) {
-  manifest.networks[0].sample_queries = compiledConfig.metadata.sample_queries;
-}
 await writeFile(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+await buildNetworks();
 
 console.log(`Linked site-concierge -> ${auditNodeNetworkUrl}`);
 

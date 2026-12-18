@@ -258,8 +258,8 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .provenance-banner { margin: 0; padding: 10px 12px; border: 1px solid var(--slate-line); border-radius: 6px; background: var(--slate); font-size: 12px; color: var(--on-dark-2); }
 .provenance-grounded { color: var(--on-dark); border-left: 2px solid var(--ok); }
 .provenance-grounded::before { content: "✓ "; color: var(--ok); font-weight: 700; }
-.provenance-hallucination_detected, .provenance-unverified_claims { color: var(--on-dark); border-left: 2px solid var(--risk); }
-.provenance-hallucination_detected::before, .provenance-unverified_claims::before { content: "! "; color: #ef7d7d; font-weight: 700; }
+.provenance-hallucination_detected, .provenance-unverified_claims, .provenance-mismatched_metric, .provenance-unverified_number { color: var(--on-dark); border-left: 2px solid var(--risk); }
+.provenance-hallucination_detected::before, .provenance-unverified_claims::before, .provenance-mismatched_metric::before, .provenance-unverified_number::before { content: "! "; color: #ef7d7d; font-weight: 700; }
 
 .agent-card { background: var(--slate); border: 1px solid var(--slate-line); border-radius: var(--radius); padding: 14px 16px; color: var(--on-dark); }
 .agent-card h2, .agent-card summary { margin: 0 0 8px; font-family: var(--font-sans); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--on-dark-2); }

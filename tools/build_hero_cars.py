@@ -14,6 +14,10 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
+SOURCE_DIR = next(
+    (p for p in (ROOT / "tools" / "raw-assets" / "CarModels", ROOT / "CarModels") if p.exists()),
+    ROOT / "tools" / "raw-assets" / "CarModels",
+)
 SOURCES = {
     "kompakt": "1 (4).png",
     "suv": "2.png",
@@ -25,7 +29,10 @@ ALPHA_THRESHOLD = 32
 
 
 def build(name: str, source: str) -> None:
-    image = Image.open(ROOT / "CarModels" / source).convert("RGBA")
+    src_path = SOURCE_DIR / source
+    if not src_path.exists():
+        raise FileNotFoundError(f"Missing raw render {src_path}. Place raw PNGs in tools/raw-assets/CarModels/.")
+    image = Image.open(src_path).convert("RGBA")
     alpha = np.array(image.getchannel("A"))
     ys, xs = np.where(alpha > ALPHA_THRESHOLD)
     car = image.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))

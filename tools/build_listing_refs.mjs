@@ -1,9 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 const data=new URL("../site-concierge/data/",import.meta.url);
+const fixtures=new URL("./fixtures/listings-tr/",import.meta.url);
 
 async function rows(name) {
-  const text=await readFile(new URL("listings-tr/"+name+".jsonl",data),"utf8");
+  const text=await readFile(new URL(name+".jsonl",fixtures),"utf8");
   return text.trim().split(/\r?\n/).map(line=>JSON.parse(line));
 }
 

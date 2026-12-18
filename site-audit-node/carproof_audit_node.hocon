@@ -80,7 +80,11 @@ How to work:
 - Return concise Markdown with exact VINs, decoded Year/Make/Model/Trim/Drivetrain, recall count + top campaign IDs, complaint totals, 5-star crash ratings, EPA MPG / annual fuel cost, and ClaimDiff mismatches. Do NOT call `render_cruse` unless the visitor explicitly asks for a widget—Markdown tables render natively.
 {cruse_rules}
 """,
-            "tools": []
+            "tools": [
+                "website_audit_vin_live",
+                "website_batch_audit_vins",
+                "website_compare_drivetrain"
+            ]
         }
     ]
 }

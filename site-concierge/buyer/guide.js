@@ -1,7 +1,7 @@
 import { catalogLink, guidePlan, historyText, splitVin } from "./advisor.js";
 import { listingLabel, listingLine, listingReference } from "./listing-reference.js";
 import { setupGuideProvider } from "./guide-provider.js";
-import { checkKeyHost, isKeyModel, normalizeKey, validateOpenRouterModel } from "./providers.js";
+import { checkKeyHost, isKeyModel, normalizeBaseUrl, normalizeKey, providers, validateOpenRouterModel } from "./providers.js";
 import { checkResponse } from "./model-response.js";
 import { guideTurn, approvedAudit,auditPeerAvailable,auditNotConfigured } from "./networks.js";
 import { services } from "./adapters.js";
@@ -13,22 +13,32 @@ import { checkBuyerPhoto } from "./vision.js";
 import { chatEvidence } from "./presentation.js";
 import { ORIGINS } from "../lib/origins.config.js";
 import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
+import { OtariConnect } from "../runtime/otari-connect.js";
 import { loadTabByokSetup } from "../runtime/byok.js";
 
 // site.js delegates to runtime.boot only on pages with the agent panel.
 let signIn;
 export function finishGuideSignIn() {
   if (document.querySelector("#agent-app")) return null;
-  return signIn ??= OpenRouterConnect.finish().catch(()=>({status:"failed"}));
+  if (!signIn) {
+    let otariPending=false;
+    try {otariPending=!!sessionStorage.getItem(OtariConnect.PENDING_ITEM);} catch {}
+    signIn=(otariPending?OtariConnect.finish():OpenRouterConnect.finish()).catch(()=>({status:"failed"}));
+  }
+  return signIn;
 }
 
-function savedRouterKey() {
+function savedTabSetup() {
   try {
     // The runtime resolves the tab setup and selected profile as a unit.
-    const {router,key}=loadTabByokSetup();
-    if (router===OpenRouterConnect.ROUTER) return key.trim();
-  } catch { /* Storage can be blocked. Manual entry still works. */ }
-  return "";
+    const {router,model,key}=loadTabByokSetup();
+    const token=String(key || "").trim();
+    if (!router && !token) return null;
+    if (router===OpenRouterConnect.ROUTER) return token?{kind:"openrouter",key:token,model:model || ""}:null;
+    const baseUrl=normalizeBaseUrl(router);
+    return {kind:"custom",baseUrl,model:model || "",key:token};
+  } catch { /* Storage can be blocked or router non-HTTP. Manual entry still works. */ }
+  return null;
 }
 
 function el(tag,text="",style="") {
@@ -44,21 +54,25 @@ export function setupGuide($,config,openTools,signInResult) {
   const storageKey="carproof.guide.v1";
   const usedKeys=new Set();
   const picker=$("chatModel");
+  const quickProvider=$("guideQuickProviderSelect");
   const preference=storageKey+".model";
   const photoSignIn=storageKey+".photoSignIn";
+  const files=new Map();
+  let turns=[],typedVin="",busy=false,pendingReview=false;
   const provider=setupGuideProvider($,storageKey+".provider",error,updatePrivacy,usedKeys);
   const routerKey=$("guideKey"),routerModel=$("guideRouterModel");
-  const connect=$("guideConnect"),disconnect=$("guideDisconnect"),override=$("guideOverride");
+  const connect=$("guideConnect"),otariConnect=$("guideOtariConnect"),disconnect=$("guideDisconnect"),override=$("guideOverride");
   const otherRouter=()=>picker.value==="openrouter-other";
   const directChat=()=>!config?.chat || otherRouter();
   const canConnect=()=>directChat() && OpenRouterConnect.isAvailable();
-  let connectedKey=savedRouterKey();
+  const tabSetup=savedTabSetup();
+  let connectedKey=tabSetup?.kind==="openrouter"?tabSetup.key:"";
   let showOverride=false;
   const openRouterKey=()=>routerKey.value.trim() || (directChat()?connectedKey:"");
   const photoKeyError=()=>canConnect()
     ?"Qwen photo analysis may require credits. Connect with OpenRouter, paste a key or remove the photos."
     :picker.value==="custom"
-    ?"Photo analysis uses Qwen via OpenRouter. Enter a separate OpenRouter key or remove the photos."
+    ?"Photo analysis uses Qwen via OpenRouter for text-only providers. Enter a separate OpenRouter key or remove the photos."
     :"Photo analysis uses Qwen. Enter an OpenRouter key or remove the photos.";
   picker.add(new Option(models[defaultModel],defaultModel));
   for (const [id,label] of Object.entries(models)) {
@@ -66,7 +80,16 @@ export function setupGuide($,config,openTools,signInResult) {
   }
   picker.add(new Option("Other OpenRouter model…","openrouter-other"));
   picker.add(new Option("Your own API","custom"));
+  if (quickProvider) {
+    quickProvider.append(new Option("OpenRouter","openrouter"));
+    for (const [id,p] of Object.entries(providers)) {
+      if (id!=="openrouter") quickProvider.append(new Option(p.label,id));
+    }
+  }
+  let lastOpenRouterChoice=connectedKey && !config?.chat?freeModel:defaultModel;
   if (connectedKey && !config?.chat) picker.value=freeModel;
+  let hasStoredCustom=false;
+  try {hasStoredCustom=!!sessionStorage.getItem(storageKey+".provider");} catch {}
   try {
     const saved=sessionStorage.getItem(preference);
     const forPhotos=sessionStorage.getItem(photoSignIn)==="custom";
@@ -74,6 +97,14 @@ export function setupGuide($,config,openTools,signInResult) {
     if (saved==="openrouter-other" || (saved==="custom" && forPhotos)) picker.value=saved;
     else if (!config?.chat && connectedKey && signInResult?.status==="connected") sessionStorage.setItem(preference,freeModel);
     else if (saved==="custom" || Object.hasOwn(models,saved)) picker.value=saved;
+    if (!config?.chat && tabSetup?.kind==="custom") {
+      if (!hasStoredCustom) provider.loadSetup({baseUrl:tabSetup.baseUrl,model:tabSetup.model,key:tabSetup.key});
+      else if (!provider.currentKey() && tabSetup.key && provider.currentBase()===tabSetup.baseUrl) {
+        provider.loadSetup({baseUrl:tabSetup.baseUrl,model:provider.currentModel() || tabSetup.model,key:tabSetup.key});
+      }
+      if (!saved || (saved!=="openrouter-other" && !hasStoredCustom)) picker.value="custom";
+    }
+    if (picker.value!=="custom") lastOpenRouterChoice=picker.value;
     const id=sessionStorage.getItem(storageKey+".routerModel");
     if (id) routerModel.value=validateOpenRouterModel(id);
   } catch {}
@@ -88,8 +119,20 @@ export function setupGuide($,config,openTools,signInResult) {
       error("Could not start OpenRouter sign-in. Try again or paste your key.");
     } finally {connect.disabled=busy;}
   };
+  if (otariConnect) {
+    otariConnect.onclick=async()=>{
+      if (!directChat() || otariConnect.disabled || !OtariConnect.isAvailable()) return;
+      otariConnect.disabled=true;
+      try {
+        await OtariConnect.connect(error);
+      } catch {
+        error("Could not start Otari sign-in. Try again or paste your key.");
+      } finally {otariConnect.disabled=busy;}
+    };
+  }
   disconnect.onclick=()=>{
     connectedKey="";
+    if (picker.value==="custom") provider.clearKey();
     error();
     stage();
     routerKey.focus();
@@ -112,13 +155,28 @@ export function setupGuide($,config,openTools,signInResult) {
     updatePrivacy();
   };
   routerKey.oninput=routerModel.oninput;
+  if (quickProvider) {
+    quickProvider.onchange=()=>{
+      const val=quickProvider.value;
+      if (val==="openrouter") {
+        if (picker.value==="custom") picker.value=lastOpenRouterChoice;
+      } else {
+        if (picker.value!=="custom") lastOpenRouterChoice=picker.value;
+        picker.value="custom";
+        $("guideProviderSelect").value=val;
+        $("guideProviderSelect").onchange();
+      }
+      try {sessionStorage.setItem(preference,picker.value);} catch {}
+      error();
+      stage();
+    };
+  }
   picker.onchange=()=>{
+    if (picker.value!=="custom") lastOpenRouterChoice=picker.value;
     try {sessionStorage.setItem(preference,picker.value);} catch {}
     error();
     stage();
   };
-  const files=new Map();
-  let turns=[],typedVin="",busy=false,pendingReview=false;
 
   function scroll() { scroller.scrollTop=scroller.scrollHeight; }
   function error(message="") {
@@ -158,7 +216,9 @@ export function setupGuide($,config,openTools,signInResult) {
     input.style.height=Math.min(input.scrollHeight,92)+"px";
   }
   function updateButtons() {
-    for (const id of ["tools","resetChat","sendChat","attach","chatModel","guideConnect","guideDisconnect","guideOverride"]) $(id).disabled=busy;
+    for (const id of ["tools","resetChat","sendChat","attach","chatModel","guideConnect","guideOtariConnect","guideDisconnect","guideOverride","guideQuickProviderSelect"]) {
+      if ($(id)) $(id).disabled=busy;
+    }
     provider.setBusy(busy);
     routerModel.readOnly=routerKey.readOnly=busy;
     input.readOnly=busy;
@@ -171,11 +231,21 @@ export function setupGuide($,config,openTools,signInResult) {
     $("workingText").textContent=text;
     scroll();
   }
-  const needsPhotoKey=()=>files.size>0 && !config?.vision;
+  function customVisionReady() {return picker.value==="custom" && provider.hasSavedConfig() && provider.supportsVision();}
+  function needsPhotoKey() {return files.size>0 && !config?.vision && !customVisionReady();}
   function updatePrivacy() {
     const custom=picker.value==="custom";
+    if ($("guideQuickProvider")) $("guideQuickProvider").hidden=!!config?.chat;
+    if (quickProvider) {
+      const pid=provider.providerId();
+      quickProvider.value=custom?(pid==="openrouter"?"other":pid):"openrouter";
+    }
     $("guideProvider").hidden=!custom;
     $("guideRouterField").hidden=!otherRouter();
+    const otariSelected=custom && ["otari","otari_eu"].includes(provider.providerId());
+    if (otariConnect) {
+      otariConnect.hidden=!otariSelected || !!provider.currentKey() || !OtariConnect.isAvailable() || !directChat();
+    }
     const needsRouter=needsPhotoKey() || (!custom && directChat());
     const connected=needsRouter && directChat() && !!connectedKey;
     connect.hidden=!needsRouter || !canConnect() || connected;
@@ -183,9 +253,18 @@ export function setupGuide($,config,openTools,signInResult) {
     override.hidden=showOverride;
     $("guideAuth").hidden=!needsRouter || (connected && !showOverride);
     const privacy=$("privacy");
+    const summaryLabel=$("guideSettingsLabel");
     if (custom) {
-      privacy.textContent=(files.size?"Qwen reads photos, including visible VINs, via OpenRouter. ":"")+
-        "Your provider"+provider.host()+" gets recent chat"+(files.size || typedVin?" and the check summary":"")+". VIN lookups require approval.";
+      const customReadsPhotos=files.size>0 && provider.supportsVision();
+      privacy.textContent=(files.size
+        ?(customReadsPhotos?"Your provider"+provider.host()+" reads photos (including visible VINs) and recent chat."
+          :"Qwen reads photos, including visible VINs, via OpenRouter. Your provider"+provider.host()+" gets recent chat and the check summary.")
+        :"Your provider"+provider.host()+" gets recent chat"+(typedVin?" and the check summary":"")+".")+" VIN lookups require approval.";
+      if (summaryLabel) {
+        const providerTitle=providers[provider.providerId()]?.label || "Custom";
+        const modelTitle=provider.currentModel() || "choose model";
+        summaryLabel.textContent=[providerTitle+provider.host(),modelTitle].filter(Boolean).join(" · ");
+      }
     } else {
       let label=models[picker.value];
       if (otherRouter()) {
@@ -195,6 +274,9 @@ export function setupGuide($,config,openTools,signInResult) {
         ?"Qwen reads photos, including visible VINs. "+(label || "Your model")+" gets the check summary via OpenRouter. Lookups need approval."
         :"OpenRouter shares recent chat with "+(label || "your chosen model")+". VIN lookups require approval.";
       if (otherRouter() && label && !label.endsWith(":free")) privacy.textContent+=" Paid model: needs OpenRouter credits.";
+      if (summaryLabel) {
+        summaryLabel.textContent=(config?.chat && !otherRouter()?"Hosted":connected?"OpenRouter (connected)":"OpenRouter")+" · "+(label || "choose model");
+      }
     }
     if (connected) {
       privacy.textContent+=routerKey.value.trim()
@@ -550,9 +632,15 @@ export function setupGuide($,config,openTools,signInResult) {
     });
   }
 
-  async function inspect(vin,photos,key,record) {
+  async function inspect(vin,photos,photoAuth,record) {
     const sample=photos.some(file=>file.sample);
-    const api=mode=>services({mode,model:defaultModel,config,key});
+    const api=mode=>services({
+      mode,
+      model:photoAuth?.custom?"custom":defaultModel,
+      custom:photoAuth?.custom,
+      config,
+      key:photoAuth?.key || "",
+    });
     const result=await checkBuyerPhoto({images:photos.map(p=>p.image),listingVin:vin,
       consent:true,mode:sample?"demo":"live",read:api("demo").read,
       reviewVin:async(n,original,match)=>{
@@ -563,7 +651,13 @@ export function setupGuide($,config,openTools,signInResult) {
       send:async(vins,signal,mode)=>{
         const response=await api(mode).send(vins,signal,record);
         const drive=response?.audits?.[0]?.decoded?.drivetrain;
-        if (mode==="demo" && drive && auditPeerAvailable(location.href)) await approvedAudit({drive,signal,record});
+        if (mode==="demo" && drive && auditPeerAvailable(location.href)) {
+          try { await approvedAudit({drive,signal,record}); }
+          catch (err) {
+            if (!["localhost","127.0.0.1","[::1]"].includes(new URL(ORIGINS.auditNodeOrigin).hostname)) throw err;
+            record({network:"VIN lookup",tool:"Sample only · peer unavailable"});
+          }
+        }
         return response;
       },
       emit:event=>{if(event.kind==="reading") working("Reading "+photos[event.index].label.toLowerCase());}});
@@ -576,7 +670,7 @@ export function setupGuide($,config,openTools,signInResult) {
     if (busy) return;
     const model=picker.value;
     let routerToken=openRouterKey();
-    let custom,openRouterModel,key=routerToken;
+    let custom,openRouterModel,key=routerToken,photoAuth={key:routerToken};
     let parsed;
     try {parsed=splitVin(input.value);} catch(e) {return error(e.message);}
     if (typedVin && parsed.vin && typedVin!==parsed.vin) return error("The attached and typed VINs differ. Choose one to check.");
@@ -589,14 +683,30 @@ export function setupGuide($,config,openTools,signInResult) {
     const onlyVin=!!vin && !text && !photos.length;
     let label=models[model];
     if (!onlyVin) {
-      if (needsPhotoKey() && !routerToken) {routerKey.focus();return error(photoKeyError());}
       try {
-        if (needsPhotoKey() || (model!=="custom" && directChat())) {
-          routerToken=checkKeyHost(OpenRouterConnect.ROUTER,routerToken);
-          if (routerToken) usedKeys.add(routerToken);
-          key=routerToken;
+        if (routerToken) {
+          try {usedKeys.add(normalizeKey(routerToken));} catch {}
         }
-        if (model==="custom") ({custom,key}=provider.read());
+        if (model==="custom") {
+          ({custom,key}=provider.read());
+          if (photos.length && !config?.vision) {
+            if (provider.supportsVision()) photoAuth={custom,key};
+            else {
+              if (!routerToken) {routerKey.focus();return error(photoKeyError());}
+              routerToken=checkKeyHost(OpenRouterConnect.ROUTER,routerToken);
+              usedKeys.add(routerToken);
+              photoAuth={key:routerToken};
+            }
+          }
+        } else {
+          if (needsPhotoKey() && !routerToken) {routerKey.focus();return error(photoKeyError());}
+          if (needsPhotoKey() || directChat()) {
+            routerToken=checkKeyHost(OpenRouterConnect.ROUTER,routerToken);
+            if (routerToken) usedKeys.add(routerToken);
+            key=routerToken;
+            photoAuth={key:routerToken};
+          }
+        }
         if (otherRouter()) openRouterModel=validateOpenRouterModel(routerModel.value,routerToken);
       } catch(e) {return error(e.message);}
       label=custom?.model ?? openRouterModel ?? models[model];
@@ -622,7 +732,7 @@ export function setupGuide($,config,openTools,signInResult) {
     input.value="";resize();$("staged").hidden=true;
     try {
       if (vin || photos.length) {
-        evidence=checkResponse(await inspect(vin,photos,routerToken,record),usedKeys);
+        evidence=checkResponse(await inspect(vin,photos,photoAuth,record),usedKeys);
         thread.append(el("div",evidence,"check-result"));
       }
       if (onlyVin) {
@@ -656,10 +766,13 @@ export function setupGuide($,config,openTools,signInResult) {
       const clarification=guidePlan({...request,records:reply.records})==="clarify";
       const answer=replyBubble(reply,label,trace,evidence,display);
       // Beside the chat the boxes come into view; under a phone's chat they wait for "Show on the page".
-      showOnStage(reply.cars,reply.cars[0],wide());
+      const sameCar=(a,b)=>String(a).toLowerCase().replace(/[\s-]+/g,"")===String(b).toLowerCase().replace(/[\s-]+/g,"");
+      const featured=reply.cars.find(c=>c.listings?.total && !before?.cars?.some(p=>sameCar(p.make,c.make) && sameCar(p.model,c.model))) || reply.cars[0];
+      showOnStage(reply.cars,featured,wide());
       turns.push({display,evidence,reply,model,label,trace,clarification});
       remember();
       files.clear();typedVin="";stage();working();
+      if ($("guideSettings")) $("guideSettings").open=false;
       if (answer.offsetHeight>scroller.clientHeight) answer.scrollIntoView({block:"start"});
     } catch(e) {
       working();
@@ -684,8 +797,11 @@ export function setupGuide($,config,openTools,signInResult) {
   updateButtons();
   if (signInResult && directChat()) {
     open();
-    if (signInResult.status==="cancelled") error("OpenRouter sign-in was cancelled. You can try again.");
-    else if (signInResult.status!=="connected" || !connectedKey) error("Could not connect to OpenRouter. Try again or paste your key.");
+    const hasCustomSetup=picker.value==="custom" && !!provider.currentKey();
+    if (signInResult.status==="cancelled") error(signInResult.message || "Sign-in was cancelled. You can try again.");
+    else if (signInResult.status!=="connected" || (!connectedKey && !hasCustomSetup)) {
+      error(signInResult.message || "Could not complete sign-in. Try again or paste your key.");
+    }
   }
   if (input.matches(":focus")) open();
   return {open,close,preferences:()=>turns.at(-1)?.reply.preferences};

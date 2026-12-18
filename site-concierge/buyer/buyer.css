@@ -123,6 +123,8 @@ legend, label { font-size: 13px; font-weight: 600; }
 .choices :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 13px 0; }
 #custom, #auth { display: block; margin: 12px 0; }
+#auth .pair { margin: 0 0 10px; }
+#sellerProviderError { display: block; color: var(--risk); font-size: 12px; margin-top: 4px; }
 .pair label { min-width: 0; }
 select, input:not([type=radio],[type=checkbox]) { display: block; width: 100%; margin-top: 5px; height: 39px; border: 1px solid var(--line); padding: 6px 10px; border-radius: 6px; color: var(--ink); background: var(--surface); font: 400 14px var(--font-sans); }
 .retry { display: flex; align-items: center; gap: 8px; font-weight: 400; cursor: pointer; }

@@ -51,36 +51,48 @@ export const guideView=`
         <div id="numberBox" hidden><input type="text" id="guideVin" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="17-character VIN" aria-label="VIN number"><button type="button" id="saveVin" class="btn-secondary btn-small">Attach</button></div>
         <div class="attach-footer"><small>JPG, PNG or WebP · 10 MB each</small><button type="button" id="demoPair">Try sample photos</button></div>
       </section>
-      <label id="guideRouterField" hidden>OpenRouter model ID
-        <input id="guideRouterModel" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="mistralai/mistral-small-3.2" maxlength="120">
-      </label>
-      <section id="guideProvider" aria-label="Your API settings" hidden>
-        <label>Provider
-          <select id="guideProviderSelect"></select>
-        </label>
-        <label>Base URL
-          <input id="guideBaseUrl" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="guideProviderHelp" placeholder="https://api.openai.com/v1">
-        </label>
-        <label>API key
-          <input id="guideCustomKey" type="password" autocomplete="off" aria-describedby="guideProviderHelp" placeholder="Your provider’s key">
-        </label>
-        <label>Model
-          <input id="guideCustomModel" list="guideModelSuggestions" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Model ID">
-          <datalist id="guideModelSuggestions"></datalist>
-        </label>
-        <small id="guideProviderHelp">Your key goes directly to your provider for model suggestions and chat. If no suggestions appear, enter the model ID manually.</small>
-      </section>
-      <button type="button" id="guideConnect" class="btn-primary" hidden>Connect with OpenRouter (free)</button>
-      <div id="guideConnection" aria-live="polite" hidden>
-        <span>Connected to OpenRouter · <button type="button" id="guideDisconnect">Disconnect</button></span>
-        <button type="button" id="guideOverride" aria-controls="guideAuth">Use another key</button>
-      </div>
-      <label id="guideAuth" hidden>OpenRouter key
-        <input id="guideKey" type="password" autocomplete="off" placeholder="Remembered in this tab only">
-      </label>
+      <details id="guideSettings" open>
+        <summary id="guideSettingsSummary">
+          <span id="guideSettingsLabel">AI settings</span>
+          <span class="guide-chevron" aria-hidden="true">${icon('<path d="m6 9 6 6 6-6"/>')}</span>
+        </summary>
+        <div class="guide-settings-body">
+          <label id="guideQuickProvider" hidden>AI provider
+            <select id="guideQuickProviderSelect" aria-label="AI provider"></select>
+          </label>
+          <label id="guideRouterField" hidden>OpenRouter model ID
+            <input id="guideRouterModel" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="mistralai/mistral-small-3.2" maxlength="120">
+          </label>
+          <section id="guideProvider" aria-label="Your API settings" hidden>
+            <label>Provider
+              <select id="guideProviderSelect"></select>
+            </label>
+            <label>Base URL
+              <input id="guideBaseUrl" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="guideProviderHelp" placeholder="https://api.openai.com/v1">
+            </label>
+            <label>API key
+              <input id="guideCustomKey" type="password" autocomplete="off" aria-describedby="guideProviderHelp" placeholder="Your provider’s key">
+            </label>
+            <label>Model
+              <input id="guideCustomModel" list="guideModelSuggestions" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Model ID">
+              <datalist id="guideModelSuggestions"></datalist>
+            </label>
+            <small id="guideProviderHelp">Your key goes directly to your provider for model suggestions and chat. If no suggestions appear, enter the model ID manually.</small>
+          </section>
+          <button type="button" id="guideConnect" class="btn-primary" hidden>Connect with OpenRouter (free)</button>
+          <button type="button" id="guideOtariConnect" class="btn-primary" hidden>Connect with Otari</button>
+          <div id="guideConnection" aria-live="polite" hidden>
+            <span>Connected to OpenRouter · <button type="button" id="guideDisconnect">Disconnect</button></span>
+            <button type="button" id="guideOverride" aria-controls="guideAuth">Use another key</button>
+          </div>
+          <label id="guideAuth" hidden>OpenRouter key
+            <input id="guideKey" type="password" autocomplete="off" placeholder="Remembered in this tab only">
+          </label>
+          <small id="privacy">Chat uses OpenRouter. VIN lookups require approval.</small>
+        </div>
+      </details>
       <div id="guideError" role="alert" hidden></div>
       <div id="staged" hidden></div>
-      <small id="privacy">Chat uses OpenRouter. VIN lookups require approval.</small>
     </div>
     <form id="composer">
       <button type="button" id="attach" class="icon-button" title="Attach a VIN or AWD badge" aria-label="Attach a VIN or AWD badge" aria-controls="attachBox" aria-expanded="false">${clip}</button>

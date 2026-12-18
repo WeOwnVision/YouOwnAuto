@@ -54,6 +54,8 @@ const instructions=[
 const fold=text=>text.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replaceAll("ı","i");
 const hasCards=turn=>turn.hasCars===true || (Array.isArray(turn.cars) && turn.cars.length>0);
 const checkTopic=/\b(?:vin|badge|recalls?|rozet\w*|sasi|etiket\w*)\b/;
+const recallFilter=/\b(?:few(?:er)?|less|low(?:er)?|no|without|minimal)\s+recalls?\b|\b(?:az|dusuk)\s+(?:geri cagirma\w*|recall\w*)\b/;
+const recallCheck=/\b(?:check|verify|look\s*up|any|have|show|list)\b[^.?!]*\brecalls?\b|\brecalls?\s+(?:on|for|history|status|count|list|records?|campaigns?)\b|\brecall\s+(?:history|status|count|list|records?|campaigns?)\b/;
 const vehicle=/\b(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?|models?|araba\w*|arac\w*|otomobil\w*)\b/;
 const definitions=/\b(?:ne demek|nedir)\b|^what(?: (?:does|is)|['’]s)\b/;
 const usage=/\b(?:commut\w*|city|urban|daily|school|(?:to|for) work|driv\w* (?:my|our|the) family|family (?:car|use)|camping|trips?|highways?|off[- ]?road|mountains?|rural|sehir\w*|kent\w*|gunluk|her gun|ise (?:gid\w*|git\w*|ulas\w*)|okul\w*|aile(?:m)? (?:icin|araci)|kamp\w*|uzun yol\w*|arazi\w*|koy\w*)\b/;
@@ -64,7 +66,7 @@ const bareAmount=/^\s*(?:(?:around|about|yaklasik)\s+)?(\d+(?:[.,]\d+)*)(?:\s*(k
 const nonPriceUnit=/^\s*-?\s*(?:mpg|km|mi|mil|miles?|kilomet(?:re|er)\w*|min(?:ute)?s?|hours?|days?|years?|model\w*|lit(?:res?|ers?)|l\/100)\b/;
 const runningCost=/\b(?:fuel(?![- ]efficient)|gas(?:oline)?|petrol|maintenance|repairs?|servicing|insurance|instalments?|installments?|payments?|monthly|per month|a month|yakit\w*|benzin\w*|mazot\w*|bakim\w*|taksit\w*|aylik\w*|ayda|sigorta\w*)\b|\/\s*(?:mo|month|ay)\b/;
 const clauseBreak=/[,.;!?]|\b(?:and|but|ve|ama)\b/;
-const awdNeed=/\b(?:(?<!don't |don’t |not |never |do i |do we )(?:need|require|must have) (?:awd|4wd|4x4|all[- ]wheel drive)|(?:awd|4wd|4x4|dort ceker) (?:is (?:essential|required|a must)|(?:sart|zorunlu)(?! (?:degil|mi|mu))))\b/;
+const awdNeed=/\b(?:(?<!don't |don’t |not |never |do i |do we )(?:(?:need|require|must have)|(?<!no |not |without )with) (?:awd|4wd|4x4|all[- ]wheel drive)|(?:awd|4wd|4x4|dort ceker) (?:is (?:essential|required|a must)|(?:sart|zorunlu)(?! (?:degil|mi|mu))))\b/;
 const budgetQuestion=/\b(?:budget|spend|price range|afford)\b/i;
 const questions=[
   {need:"usage",asked:/\b(?:use|using|driv\w* most|commut\w*|routine|typical day)\b/i,text:"What would you use the car for most days?"},
@@ -91,7 +93,8 @@ function prices(text) {
 const hasBudget=text=>prices(text).length>0;
 
 const styles=[["SUV",/\b(?:suvs?|crossovers?)\b/],["PICKUP",/\b(?:pick-?ups?|trucks?)\b/],["MINIVAN",/\bmini-?vans?\b/],["SEDAN",/\bsedans?\b/],
-  ["HATCHBACK",/\bhatch(?:back)?s?\b/],["WAGON",/\b(?:station )?wagons?\b/],["CONVERTIBLE",/\b(?:convertibles?|cabrio\w*)\b/],["COUPE",/\b(?:coupes?|sports? cars?)\b/]];
+  ["HATCHBACK",/\bhatch(?:back)?s?\b/],["WAGON",/\b(?:station )?wagons?\b/],["CONVERTIBLE",/\b(?:convertibles?|cabrio\w*)\b/],
+  ["COUPE",/\b(?:coupes?|sport(?:s|y)?(?:\s+cars?)?|(?:2|two)[- ]?doors?)\b/]];
 const fuels=[["Plug-in hybrid",/\b(?:plug-?in|phev)\b/],["Hybrid",/\bhybrids?\b/],["Electric",/\b(?:electric (?:cars?|vehicles?|suvs?)|evs?|fully electric)\b/]];
 const unwanted=/\b(?:no|not|without|except|don['’]t (?:want|like|need)|avoid)\s+(?:an?\s+|any\s+)?(?:\w+\s+(?:or|and)\s+)?[\w-]+/g;
 const noHybrid=/\b(?:no|not|without|avoid|don['’]t (?:want|like))\s+(?:an?\s+|any\s+)?(?:\w+\s+(?:or|and)\s+)?hybrids?\b/;
@@ -145,6 +148,7 @@ function buyerNeeds({history=[],message,preferences}) {
       return !!amount && purchaseAmount(amount);
     }),
     capacity:buyer.some(text=>capacity.test(text)),
+    style:buyer.map(text=>text.replace(unwanted," ")).some(text=>styles.some(([,words])=>words.test(text))),
     awd:prefs.requireAwd || buyer.some(text=>awdNeed.test(text))
   };
 }
@@ -162,7 +166,7 @@ function clarifications(history) {
 }
 
 const noRecommendations=/\b(?:(?:do not|don['’]t|no need to|stop)\s+(?:suggest\w*|recommend\w*)|no recommendations|onerme(?:yin)?|oneri istemiyorum|tavsiye etme(?:yin)?)\b/;
-const recommendVehicle=/\b(?:recommend|suggest|shortlist) (?:(?:an?|the|one|two|three|some|specific|used|new|good|best) )*(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?)\b|\b(?:which|what) (?:used |new )?(?:car|vehicle|suv|model)s? (?:should i|would you) (?:buy|choose|pick|recommend|get)\b|\bwhat(?: is|['’]s) (?:the |a )?(?:best|good) (?:car|vehicle|suv|model)(?= (?:for|to)\b|[.!? ]*$)|\b(?:hangi (?:araba\w*|arac\w*)[^.!?]*|ne) (?:alsam|almaliyim)\b/;
+const recommendVehicle=/\b(?:recommend|suggest|shortlist) (?:(?:an?|the|one|two|three|some|specific|used|new|good|best) )*(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?)\b|\b(?:which|what) (?:used |new )?(?:car|vehicle|suv|model)s? (?:should i|would you) (?:buy|choose|pick|recommend|get)\b|\bwhat(?: is|['’]s) (?:the |a )?(?:best|good|top|safest|most reliable|cheapest) (?:used |new )?(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?|coupes?|convertibles?|wagons?|minivans?|models?)(?= (?:for|to|under|below|around|with|in|at)\b|[.!? ]*$)|\b(?:hangi (?:araba\w*|arac\w*)[^.!?]*|ne) (?:alsam|almaliyim)\b/;
 const suggest="(?:recommend|suggest|shortlist|oner(?:in|ir\\w*|ebilir\\w*)?|tavsiye (?:ver\\w*|et|eder\\w*))";
 const suggestVerb=new RegExp("\\b"+suggest+"\\b");
 const nonVehicle=/\b(?:car[- ]seats?|insurance|vin[- ](?:decoder|tool|checker)s?|t[yi]res?|accessor(?:y|ies)|lastik\w*|sigorta\w*|aksesuar\w*|(?:oto|cocuk|bebek) koltug\w*)\b/;
@@ -183,17 +187,26 @@ function basicPlan({message,history=[],preferences,evidence}) {
   if (accessory>=0 && !vehicleObject.test(text.slice(0,accessory)) &&
       (suggestVerb.test(text) || /\b(?:recommendations?|suggestions?|oneri\w*)\b/.test(text) || text.endsWith("?"))) return "answer";
   if (recommendVehicle.test(text)) return "recommend";
-  const check=checkTopic.test(text);
+  const needs=buyerNeeds({message,history,preferences});
+  const readyToRecommend=(needs.usage || needs.style) && (needs.budget || needs.capacity || needs.awd);
+  const check=checkTopic.test(recallCheck.test(text)?text:text.replace(recallFilter," ")) &&
+    (/\b(?:vin|badge|rozet\w*|sasi|etiket\w*)\b/.test(text) || !readyToRecommend);
   if (!check && (skipQuestions.test(text) || suggestNow.test(text) ||
       /^(?:any (?:suggestions|recommendations)|what (?:do|would) you (?:recommend|suggest))\b/.test(text) ||
       (vehicle.test(text) && suggestVerb.test(text)))) return "recommend";
   if (clean(evidence,420) || check || definitions.test(text)) return "answer";
   if (history.some(turn=>turn.role==="assistant" && hasCards(turn))) return "continue";
   if (/^(?:thanks|thank you|tesekkur(?:ler| ederim))[.! ]*$/.test(text) ||
-      (/^(?:how|what|where|who|when|why|can you)\b/.test(text) && !vehicle.test(text) && !usage.test(text))) return "answer";
+      /\b(?:ignore (?:all |any )?(?:previous |prior )?(?:instructions|rules|prompts?)|tell (?:me )?a joke|write a poem)\b/.test(text) ||
+      /^(?:do|are|can)\s+(?:cats|dogs|animals|aliens|robots)\b/.test(text) ||
+      (/^(?:how|what|where|who|when|why|can you|are|is|do|does|did|will|would|could|should|tell me|explain|write)\b/.test(text) &&
+       !vehicle.test(text) && !usage.test(text) && !hasBudget(text) && !capacity.test(text) && !awdNeed.test(text) &&
+       !styles.some(([,w])=>w.test(text)) && !fuels.some(([,w])=>w.test(text))) ||
+      (!history.length && !vehicle.test(text) && !usage.test(text) && !hasBudget(text) && !capacity.test(text) && !awdNeed.test(text) &&
+       !styles.some(([,w])=>w.test(text)) && !fuels.some(([,w])=>w.test(text)) &&
+       !/\b(?:park\w*|drive|driv\w*|buy\w*|butce\w*|fiyat\w*|or|vs)\b/.test(text))) return "answer";
   if (clarifications(history).length>=2) return "recommend";
-  const needs=buyerNeeds({message,history,preferences});
-  return needs.usage && (needs.budget || needs.capacity || needs.awd)?"recommend":"clarify";
+  return readyToRecommend?"recommend":"clarify";
 }
 
 export function wantsCars(message,history=[],preferences) {

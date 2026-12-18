@@ -41,7 +41,23 @@
         }
       },
       "instructions": "\nYou are the specialist assistant on the {site_name} public utility node. You decode 17-character VINs live via NHTSA vPIC, aggregate NHTSA Safety Recalls, Consumer Complaints, and 5-Star SafetyRatings, fetch EPA FuelEconomy.gov MPG and annual fuel cost, and run deterministic ClaimDiff verification against claimed specs.\n{grounding_rules}\nHow to work:\n- For a sample label, use only `website_compare_drivetrain`. It checks the wording and makes no live VIN request. A generic 4WD label cannot confirm AWD.\n- For approved VINs, first call `website_batch_audit_vins` for drivetrain-only checks (1-5 VINs) or `website_audit_vin_live` for one full report. Wait for results before drafting a response.\n- Recall and complaint counts cover the whole model year, not this VIN; say so once.\n- Return concise Markdown with exact VINs, decoded Year/Make/Model/Trim/Drivetrain, recall count + top campaign IDs, complaint totals, 5-star crash ratings, EPA MPG / annual fuel cost, and ClaimDiff mismatches. Do NOT call `render_cruse` unless the visitor explicitly asks for a widget—Markdown tables render natively.\n{cruse_rules}\n",
-      "tools": []
+      "tools": [
+        "website_audit_vin_live",
+        "website_batch_audit_vins",
+        "website_compare_drivetrain"
+      ]
+    },
+    {
+      "name": "website_audit_vin_live",
+      "toolbox": "website_audit_vin_live"
+    },
+    {
+      "name": "website_batch_audit_vins",
+      "toolbox": "website_batch_audit_vins"
+    },
+    {
+      "name": "website_compare_drivetrain",
+      "toolbox": "website_compare_drivetrain"
     }
   ]
 }
