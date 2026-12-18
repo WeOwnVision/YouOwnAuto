@@ -28,15 +28,46 @@ function isModelYearBeforeLabel(text, matchIndex, rawNumber) {
   return /(?:^|\b(?:the|for|from|in|of|my|these|those|all)\s+)$/i.test(prefix);
 }
 
-function collectMetricPoolsFromObject(value, keyPath, pools) {
+function emptyMetricPools() {
+  return {
+    recalls: new Set(),
+    complaints: new Set(),
+    mpg: new Set(),
+    stars: new Set(),
+    prices: new Set(),
+  };
+}
+
+function modelLabelOf(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  for (const candidate of [obj.model, obj.claimed?.model, obj.decoded?.model, obj.vehicle?.model]) {
+    if (typeof candidate === "string" && candidate.trim().length >= 2) return candidate.trim();
+  }
+  return null;
+}
+
+function modelKeyOf(label) {
+  return String(label || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function collectMetricPoolsFromObject(value, keyPath, pools, entityPools = null, activeEntity = null) {
   if (value === null || value === undefined) return;
   if (Array.isArray(value)) {
-    for (const item of value) collectMetricPoolsFromObject(item, keyPath, pools);
+    for (const item of value) collectMetricPoolsFromObject(item, keyPath, pools, entityPools, activeEntity);
     return;
   }
   if (typeof value === "object") {
+    const label = entityPools ? modelLabelOf(value) : null;
+    let nextEntity = activeEntity;
+    if (label) {
+      const k = modelKeyOf(label);
+      if (k.length >= 2) {
+        if (!entityPools.has(k)) entityPools.set(k, { label, pools: emptyMetricPools() });
+        nextEntity = k;
+      }
+    }
     for (const [k, v] of Object.entries(value)) {
-      collectMetricPoolsFromObject(v, keyPath ? `${keyPath}.${k}` : k, pools);
+      collectMetricPoolsFromObject(v, keyPath ? `${keyPath}.${k}` : k, pools, entityPools, nextEntity);
     }
     return;
   }
@@ -48,22 +79,63 @@ function collectMetricPoolsFromObject(value, keyPath, pools) {
         : null;
   if (num === null || !Number.isFinite(num)) return;
 
+  const targetPools = [pools];
+  if (activeEntity && entityPools?.has(activeEntity)) {
+    targetPools.push(entityPools.get(activeEntity).pools);
+  }
+
   const leaf = keyPath.split(".").pop() || "";
   if (/^(?:totalRecalls|recalls)$/i.test(leaf) || (TOTAL_OR_RANGE_RE.test(leaf) && RECALL_KEY_RE.test(keyPath))) {
-    pools.recalls.add(num);
+    for (const p of targetPools) p.recalls.add(num);
   }
   if (/^(?:totalComplaints|ownerComplaints|complaints)$/i.test(leaf) || (TOTAL_OR_RANGE_RE.test(leaf) && COMPLAINT_KEY_RE.test(keyPath))) {
-    pools.complaints.add(num);
+    for (const p of targetPools) p.complaints.add(num);
   }
   if (MPG_KEY_RE.test(leaf) || (TOTAL_OR_RANGE_RE.test(leaf) && MPG_KEY_RE.test(keyPath)) || (keyPath.includes("fuelEconomy") && /^(?:combined|city|highway)$/i.test(leaf))) {
-    pools.mpg.add(num);
+    for (const p of targetPools) p.mpg.add(num);
   }
   if ((STAR_KEY_RE.test(leaf) || (keyPath.includes("safetyRatings") && /^(?:overall|front|side|rollover)$/i.test(leaf))) && num >= 1 && num <= 5) {
-    pools.stars.add(num);
+    for (const p of targetPools) p.stars.add(num);
   }
   if (PRICE_KEY_RE.test(leaf) || (TOTAL_OR_RANGE_RE.test(leaf) && PRICE_KEY_RE.test(keyPath)) || (keyPath.includes("fuelEconomy") && leaf === "annual")) {
-    pools.prices.add(Math.round(num));
+    for (const p of targetPools) p.prices.add(Math.round(num));
   }
+}
+
+function clauseAround(text, index) {
+  const isBreak = (ch) => ch === "." || ch === "!" || ch === "?" || ch === ";" || ch === "\n";
+  let start = index;
+  while (start > 0 && !isBreak(text[start - 1])) start--;
+  let end = index;
+  while (end < text.length && !isBreak(text[end])) end++;
+  const slice = text.slice(start, end);
+  // Split contrast conjunctions like ", while ..." or ", whereas ..." into separate clauses.
+  const contrastRe = /,\s*(?:while|whereas|but)\s+/gi;
+  let relStart = 0;
+  let relEnd = slice.length;
+  const relIdx = index - start;
+  for (const m of slice.matchAll(contrastRe)) {
+    const splitAt = m.index ?? 0;
+    if (splitAt + m[0].length <= relIdx) relStart = splitAt + m[0].length;
+    else if (splitAt >= relIdx && splitAt < relEnd) {
+      relEnd = splitAt;
+      break;
+    }
+  }
+  return slice.slice(relStart, relEnd);
+}
+
+function entitiesInClause(clause, entityPools) {
+  const matched = [];
+  const compactClause = modelKeyOf(clause);
+  for (const [k, entry] of entityPools.entries()) {
+    const escaped = entry.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[- ]+/g, "[- ]?");
+    const re = new RegExp(`\\b${escaped}\\b`, "i");
+    if (re.test(clause) || (k.length >= 3 && compactClause.includes(k))) {
+      matched.push(k);
+    }
+  }
+  return matched;
 }
 
 export class ProvenanceGuard {
@@ -199,12 +271,12 @@ export class ProvenanceGuard {
 
     const numbers = [];
     const seen = new Set();
-    const pushNumber = (kind, value, snippet) => {
+    const pushNumber = (kind, value, snippet, index = 0) => {
       if (value === null || !Number.isFinite(value)) return;
-      const key = `${kind}:${value}`;
+      const key = `${kind}:${value}:${index}`;
       if (seen.has(key)) return;
       seen.add(key);
-      numbers.push({ kind, value, raw: snippet });
+      numbers.push({ kind, value, raw: snippet, index });
     };
 
     for (const re of [
@@ -213,7 +285,7 @@ export class ProvenanceGuard {
     ]) {
       for (const m of raw.matchAll(re)) {
         if (!isModelYearBeforeLabel(raw, m.index ?? 0, m[1])) {
-          pushNumber("recalls", parseCount(m[1]), m[0]);
+          pushNumber("recalls", parseCount(m[1]), m[0], m.index ?? 0);
         }
       }
     }
@@ -224,7 +296,7 @@ export class ProvenanceGuard {
     ]) {
       for (const m of raw.matchAll(re)) {
         if (!isModelYearBeforeLabel(raw, m.index ?? 0, m[1])) {
-          pushNumber("complaints", parseCount(m[1]), m[0]);
+          pushNumber("complaints", parseCount(m[1]), m[0], m.index ?? 0);
         }
       }
     }
@@ -234,19 +306,19 @@ export class ProvenanceGuard {
       /\bmpg\s*[:=]\s*(\d{1,3}(?:\.\d+)?)(?:\s*[-–—]\s*(\d{1,3}(?:\.\d+)?))?\b/gi,
     ]) {
       for (const m of raw.matchAll(re)) {
-        pushNumber("mpg", parseCount(m[1]), m[0]);
-        if (m[2]) pushNumber("mpg", parseCount(m[2]), m[0]);
+        pushNumber("mpg", parseCount(m[1]), m[0], m.index ?? 0);
+        if (m[2]) pushNumber("mpg", parseCount(m[2]), m[0], m.index ?? 0);
       }
     }
 
     for (const m of raw.matchAll(/\b([1-5])(?:[- ]stars?|\/5\s*stars?|\s+(?:out\s+)?of\s+5\s+stars?)\b/gi)) {
-      pushNumber("stars", parseCount(m[1]), m[0]);
+      pushNumber("stars", parseCount(m[1]), m[0], m.index ?? 0);
     }
 
     for (const m of raw.matchAll(/\$\s*(\d{1,3}(?:,\d{3})+|\d{3,7}(?:\.\d{2})?)(?!\d)/g)) {
       const amount = parseCount(m[1]);
       if (amount !== null && amount >= 100) {
-        pushNumber("prices", Math.round(amount), m[0]);
+        pushNumber("prices", Math.round(amount), m[0], m.index ?? 0);
       }
     }
 
@@ -294,16 +366,11 @@ export class ProvenanceGuard {
       validReceipts.length + remoteResults.length + fallbackToolCalls.length;
     const attemptedCount = receipts.length + remoteResults.length + toolCalls.length;
 
-    const metricPools = {
-      recalls: new Set(),
-      complaints: new Set(),
-      mpg: new Set(),
-      stars: new Set(),
-      prices: new Set(),
-    };
+    const metricPools = emptyMetricPools();
+    const entityPools = new Map();
 
     for (const r of validReceipts) {
-      collectMetricPoolsFromObject(r.result, "", metricPools);
+      collectMetricPoolsFromObject(r.result, "", metricPools, entityPools);
     }
     for (const t of fallbackToolCalls) {
       try {
@@ -376,11 +443,28 @@ export class ProvenanceGuard {
     const verifiedNumbers = [];
     const unverifiedNumbers = [];
     const mismatchedMetrics = [];
+    const multiEntity = entityPools.size > 1;
+    const rawReply = String(replyText || "");
     for (const claim of numericClaims) {
       const pool = metricPools[claim.kind];
       if (!pool || pool.size === 0) {
         unverifiedNumbers.push(claim);
-      } else if (pool.has(claim.value)) {
+        continue;
+      }
+      if (multiEntity) {
+        const clause = clauseAround(rawReply, claim.index ?? 0);
+        const mentioned = entitiesInClause(clause, entityPools);
+        if (mentioned.length === 1) {
+          const entry = entityPools.get(mentioned[0]);
+          const scopedPool = entry?.pools?.[claim.kind];
+          if (scopedPool && scopedPool.size > 0) {
+            if (scopedPool.has(claim.value)) verifiedNumbers.push(claim);
+            else mismatchedMetrics.push({ ...claim, entity: entry.label, expected: [...scopedPool] });
+            continue;
+          }
+        }
+      }
+      if (pool.has(claim.value)) {
         verifiedNumbers.push(claim);
       } else {
         mismatchedMetrics.push({ ...claim, expected: [...pool] });

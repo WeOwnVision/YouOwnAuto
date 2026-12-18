@@ -8,7 +8,7 @@ export const providers=Object.freeze({
   openrouter:{label:"OpenRouter",baseUrl:OpenRouterConnect.ROUTER,prefixes:[OpenRouterConnect.KEY_PREFIX],defaultModel:OpenRouterConnect.MODEL,vision:true},
   openai:{label:"OpenAI",baseUrl:"https://api.openai.com/v1",prefixes:["sk-proj-","sk-svcacct-","sk-"],defaultModel:"gpt-5.5",vision:true},
   anthropic:{label:"Anthropic (Claude)",baseUrl:"https://api.anthropic.com",prefixes:["sk-ant-"],defaultModel:"claude-sonnet-4-6",vision:true},
-  gemini:{label:"Google Gemini",baseUrl:"https://generativelanguage.googleapis.com/v1beta/openai",prefixes:["AIza","AQ."],defaultModel:"models/gemini-3.8-flash",vision:true},
+  gemini:{label:"Google Gemini",baseUrl:"https://generativelanguage.googleapis.com/v1beta/openai",prefixes:["AIza","AQ."],defaultModel:"gemini-3.8-flash",vision:true},
   groq:{label:"Groq",baseUrl:"https://api.groq.com/openai/v1",prefixes:["gsk_"],defaultModel:"openai/gpt-oss-120b",vision:true},
   xai:{label:"xAI (Grok)",baseUrl:"https://api.x.ai/v1",prefixes:["xai-"],vision:true},
   mistral:{label:"Mistral",baseUrl:"https://api.mistral.ai/v1",vision:true},

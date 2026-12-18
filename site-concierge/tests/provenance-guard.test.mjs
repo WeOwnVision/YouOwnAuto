@@ -165,3 +165,32 @@ test("ProvenanceGuard ignores model years preceding the word recalls", () => {
   });
   assert.equal(report.status, "GROUNDED");
 });
+
+test("ProvenanceGuard binds metrics per model in multi-car comparisons and catches cross-car swaps", () => {
+  const guard = new ProvenanceGuard();
+  const compareReceipt = {
+    tool: "website_compare_models",
+    args: { items: [{ make: "Honda", model: "CR-V", year: 2019 }, { make: "Toyota", model: "RAV4", year: 2019 }] },
+    result: {
+      ok: true,
+      rows: [
+        { ok: true, make: "Honda", model: "CR-V", year: 2019, totalRecalls: 3, totalComplaints: 142, combinedMpg: 29 },
+        { ok: true, make: "Toyota", model: "RAV4", year: 2019, totalRecalls: 8, totalComplaints: 916, combinedMpg: 35 },
+      ],
+    },
+  };
+
+  const accurate = guard.verifyResponse(
+    "The 2019 CR-V has 3 recalls and 29 MPG, while the 2019 RAV4 has 8 recalls and 35 MPG.",
+    { receipts: [compareReceipt], remoteResults: [], toolCalls: [] }
+  );
+  assert.equal(accurate.status, "GROUNDED");
+
+  const swapped = guard.verifyResponse(
+    "The 2019 CR-V has 8 recalls and 35 MPG, while the 2019 RAV4 has 3 recalls and 29 MPG.",
+    { receipts: [compareReceipt], remoteResults: [], toolCalls: [] }
+  );
+  assert.equal(swapped.status, "MISMATCHED_METRIC");
+  assert.equal(swapped.mismatchedMetrics.length, 4);
+  assert.equal(swapped.mismatchedMetrics[0].entity, "CR-V");
+});
