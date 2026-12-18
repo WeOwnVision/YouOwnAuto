@@ -509,7 +509,7 @@ export function setupGuide($,config,openTools,signInResult) {
     if (!parsed.text && !vin && !photos.length) return input.focus();
     const text=parsed.vin?parsed.text.replaceAll("[VIN]","").trim():parsed.text;
     // The home page's car stage listens: its agent turns to the body type this message asks for.
-    if (text) window.dispatchEvent(new CustomEvent("yourownauto:agent-intent",{detail:{text}}));
+    if (text) globalThis.dispatchEvent?.(new CustomEvent("yourownauto:agent-intent",{detail:{text}}));
     const onlyVin=!!vin && !text && !photos.length;
     let label=models[model];
     if (!onlyVin) {
