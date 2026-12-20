@@ -6,7 +6,7 @@ import { providers, resetOpenRouterModelsForTest } from "../buyer/providers.js";
 
 const message="Bana araba lazım.";
 const turkish={message:"Merhaba! Günlük olarak bu arabayı en çok ne için kullanacaksın?",cars:[]};
-const english={message:"What will you use the car for most days?",cars:[]};
+const english={message:"You need a car. What will you use the car for most days?",cars:[]};
 const rewrite="Your previous reply was not in English. Rewrite the same reply in English.";
 const other="vendor/test-model";
 const custom=provider=>({model:"custom",custom:{baseUrl:providers[provider].baseUrl,model:"test-chat"}});
@@ -52,7 +52,7 @@ for (const [route,selection,key] of [
 }
 
 test("an English clarification about a Turkish model needs no retry",async t=>{
-  const question={message:"Would you drive the Tofaş Şahin mostly in İstanbul?",cars:[]};
+  const question={message:"Let us look at your routine. Would you drive the Tofaş Şahin mostly in İstanbul?",cars:[]};
   const api=t.mock.method(globalThis,"fetch",async()=>Response.json(question));
   assert.deepEqual(await askGuide({message},{chat:true}),question);
   assert.equal(api.mock.callCount(),1);
@@ -60,6 +60,7 @@ test("an English clarification about a Turkish model needs no retry",async t=>{
 
 test("English prose ignores names, sample labels, mileage, seller quotes and buyer memory",async t=>{
   const reply={
+    followUp:"Would you like to check the records?",
     message:"I'd start with the Tofaş Şahin. Turkish sample listings (synthetic) average 500,000 TL.",
     cars:[{make:"Tofaş",model:"Şahin",fit:"You've got room for the şahin on your 12 mi commute.",
       tradeoff:'Ask the seller “Ekspertize göre hangi parçalar boyalı, hangileri değişmiş?”'}],
@@ -74,14 +75,14 @@ test("English prose ignores names, sample labels, mileage, seller quotes and buy
 });
 
 test("a second Turkish answer is returned without a third request",async t=>{
-  const second={message:"Bütçeniz ne kadar?",cars:[]};
+  const second={message:"Tamam. Bütçeniz ne kadar?",cars:[]};
   const api=t.mock.method(globalThis,"fetch",async (_url,{body})=>Response.json(JSON.parse(body).previousReply?second:turkish));
   assert.deepEqual(await askGuide({message},{chat:true}),second);
   assert.equal(api.mock.callCount(),2);
 });
 
 const car={make:"Ford",model:"Focus",fit:"Easy to park.",tradeoff:"Check rear legroom."};
-const pick={message:"Try the Ford Focus.",cars:[car]};
+const pick={followUp:"Would you like to check the records?",message:"Try the Ford Focus.",cars:[car]};
 
 test("each visible explanation or follow-up can trigger the rewrite by itself",async t=>{
   const api=t.mock.method(globalThis,"fetch");

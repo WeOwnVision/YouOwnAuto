@@ -75,6 +75,8 @@ export function referenceListings(message,history,preferences) {
   const recent=history.slice().reverse();
   const buyer=[message,...recent.filter(turn=>turn.role==="user").map(turn=>turn.content)];
   const label=listingLabel(buyer,preferences);
+  // A buyer shopping in dollars gets no Turkish TL samples: they would read as US prices.
+  if (label!==LISTING_REFS.label) return [];
   // historyText includes the guide's prior cards, even when the buyer never named a model.
   const cards=recent.filter(turn=>turn.role==="assistant").map(turn=>turn.content);
   const selected=new Map();

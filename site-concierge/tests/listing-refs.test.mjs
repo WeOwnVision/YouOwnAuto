@@ -96,20 +96,23 @@ test("explicit makes win the three slots and everyday or numeric names need car 
   assert.deepEqual(names({make:"Volkswagen",model:"Golf"}),["Volkswagen Golf"]);
 });
 
-test("all three prior cards survive the history limit and USD never changes the Turkish amounts",()=>{
+test("all three prior cards survive the history limit and a USD buyer gets no Turkish samples",()=>{
   const cars=["Fiat Egea","Renault Clio","Ford Focus"].map(name=>{
     const [make,model]=name.split(" ");
     return {make,model,fit:"a".repeat(280),tradeoff:"b".repeat(240)};
   });
   const content=historyText({message:"m".repeat(1100),cars});
   assert.ok(content.length<=1400);
-  const history=[{role:"user",content:"I'm in the US with 20k USD."},{role:"assistant",content,hasCars:true}];
+  const history=[{role:"user",content:"I'm in Turkey with 900k TL."},{role:"assistant",content,hasCars:true}];
   const lines=references({message:"Which one?",history});
   assert.equal(lines.length,3);
-  assert.ok(lines.every(line=>line.includes("Turkish sample listings (synthetic)") && line.includes(" TL")));
+  assert.ok(lines.every(line=>line.includes("Sample listings (synthetic)") && line.includes(" TL")));
   assert.match(lines[0],/565k–985k TL/);
   assert.match(lines[2],/^Ford Focus/);
-  assert.deepEqual(references({message:"Egea",preferences:{maxUsd:20000}}),[lines[0]]);
+  const usd=[{role:"user",content:"I'm in the US with 20k USD."},history[1]];
+  assert.deepEqual(references({message:"Which one?",history:usd}),[]);
+  assert.deepEqual(references({message:"Egea",preferences:{maxUsd:20000}}),[]);
+  assert.deepEqual(references({message:"Egea, budget 900k TL",preferences:{maxUsd:20000}}),[lines[0]]);
 });
 
 test("the compact card line is derived from TRY and median km",()=>{
