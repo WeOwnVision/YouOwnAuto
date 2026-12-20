@@ -9,7 +9,7 @@
             "Compare the 2020 Toyota RAV4 and the 2020 Honda CR-V and add the one with fewer recalls to my compare list.",
             "Which Subaru models does NHTSA list for 2018?",
             "A seller says their car is an AWD Touring with no recalls. Can the audit node check the VIN I paste?",
-            "Inspect the external agentic manifest at http://localhost:8081/carproof_audit_node.",
+            "Inspect the external agentic manifest at https://youownauto-audit.vercel.app/carproof_audit_node.",
             "Find sample hybrid SUVs under $25,000 with no damage record and show me the best one in full.",
             "Find me a real 2022 Kia Telluride for sale under $35,000 and book a test drive."
         ]
@@ -26,7 +26,7 @@
     },
 
     "link_labels": {
-        "http://localhost:8081/carproof_audit_node": "YourOwnAuto NHTSA Audit Node"
+        "https://youownauto-audit.vercel.app/carproof_audit_node": "YourOwnAuto NHTSA Audit Node"
     },
 
     "commondefs": {
@@ -108,7 +108,7 @@ How to work:
                 "website_get_listing",
                 "website_manage_compare",
                 "website_inspect_peer_agent",
-                "http://localhost:8081/carproof_audit_node"
+                "https://youownauto-audit.vercel.app/carproof_audit_node"
             ]
         }
     ]
