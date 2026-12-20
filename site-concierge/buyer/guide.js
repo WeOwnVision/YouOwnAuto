@@ -165,9 +165,12 @@ export function setupGuide($,config,openTools,signInResult) {
         routerKey.value="";
         $("guideProviderSelect").value=detected;
         $("guideProviderSelect").onchange();
-        $("guideCustomKey").value=rawToken;
-        $("guideCustomKey").oninput();
+        const customKey=$("guideCustomKey");
+        customKey.value=rawToken;
+        customKey.oninput();
         stage();
+        customKey.focus?.();
+        customKey.setSelectionRange?.(rawToken.length,rawToken.length);
         return;
       }
     } catch {}
