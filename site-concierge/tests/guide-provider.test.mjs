@@ -1130,3 +1130,21 @@ test("pasting an Otari key into the Guide key box switches automatically to Otar
   assert.equal(requests[0].url,OtariConnect.ROUTER+"/chat/completions");
   assert.equal(requests[0].options.headers.Authorization,"Bearer otk_test_otari_auto_switch");
 });
+
+test("Otari Connect targets api.otari.ai / eu.api.otari.ai instead of bare otari.ai",async t=>{
+  assert.equal(OtariConnect.AUTHORIZE_URL,"https://api.otari.ai/api/v1/oauth/apps/authorize");
+  assert.equal(OtariConnect.EU_AUTHORIZE_URL,"https://eu.api.otari.ai/api/v1/oauth/apps/authorize");
+  const {mount}=setupUi(t,null);
+  t.mock.method(OtariConnect,"isAvailable",()=>true);
+  let assigned="";
+  location.href="https://youownauto.vercel.app/";
+  location.assign=url=>{assigned=url;};
+  const $=mount();
+  selectChat($,"custom");
+  chooseProvider($,"otari");
+  await $("guideOtariConnect").onclick();
+  assert.ok(assigned.startsWith("https://api.otari.ai/api/v1/oauth/apps/authorize"));
+  chooseProvider($,"otari_eu");
+  await $("guideOtariConnect").onclick();
+  assert.ok(assigned.startsWith("https://eu.api.otari.ai/api/v1/oauth/apps/authorize"));
+});

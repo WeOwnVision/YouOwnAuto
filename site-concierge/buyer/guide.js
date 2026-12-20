@@ -124,7 +124,7 @@ export function setupGuide($,config,openTools,signInResult) {
       if (!directChat() || otariConnect.disabled || !OtariConnect.isAvailable()) return;
       otariConnect.disabled=true;
       try {
-        await OtariConnect.connect(error);
+        await OtariConnect.connect(error,provider.providerId()==="otari_eu"?"eu":"us");
       } catch {
         error("Could not start Otari sign-in. Try again or paste your key.");
       } finally {otariConnect.disabled=busy;}
