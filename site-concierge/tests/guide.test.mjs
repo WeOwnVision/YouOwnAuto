@@ -564,3 +564,19 @@ test("a full-sentence answer to the guide's question continues shopping, off-top
   assert.equal(guidePlan({message:"Mostly in tight streets downtown, there is not much parking near my office",history}),"recommend");
   assert.equal(guidePlan({message:"write me a python script",history}),"answer");
 });
+
+test("two questions in one sentence keep only the first, in clarifying turns and followUp",()=>{
+  const clarify=conversationReply({message:"I need a car",history:[]},
+    {message:"City driving makes a small car easy to live with. Do you need much cargo space, and how many passengers do you usually carry?",cars:[],followUp:""});
+  assert.equal(clarify.message,"City driving makes a small car easy to live with. Do you need much cargo space?");
+  const bare=conversationReply({message:"I need a car",history:[]},
+    {message:"Is it mostly city driving or do you take highways too?",cars:[],followUp:""});
+  assert.match(bare.message,/ Is it mostly city driving\?$/);
+  const single=conversationReply({message:"I need a car",history:[]},
+    {message:"Sounds good. Would you prefer a new or used car?",cars:[],followUp:""});
+  assert.equal(single.message,"Sounds good. Would you prefer a new or used car?");
+  const history=[{role:"user",content:"Compare them"},{role:"assistant",content:"Civic and Corolla",hasCars:true}];
+  const next=conversationReply({message:"Which is cheaper to run?",history},
+    {message:"The Corolla hybrid uses less fuel.",cars:[],followUp:"Do you drive a lot, or would you like to see its records?"});
+  assert.equal(next.followUp,"Do you drive a lot?");
+});
