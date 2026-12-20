@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { askGuide, guideMessages, guideModel } from "../buyer/advisor.js";
 import { providerForKey, providerModels, providers, resetOpenRouterModelsForTest, validateOpenRouterModel } from "../buyer/providers.js";
 
-const question={message:"How much do you want to spend?",cars:[]};
+const question={message:"Let us narrow down your options. How much do you want to spend?",cars:[]};
 const fenced="```json\n"+JSON.stringify(question)+"\n```";
 const completion=()=>Response.json({choices:[{message:{content:fenced}}]});
 const custom=(baseUrl,model="vendor-chat")=>({model:"custom",custom:{baseUrl,model},message:"Hello"});

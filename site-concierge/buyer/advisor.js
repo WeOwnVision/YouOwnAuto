@@ -59,7 +59,7 @@ const recallCheck=/\b(?:check|verify|look\s*up|any|have|show|list)\b[^.?!]*\brec
 const vehicle=/\b(?:cars?|vehicles?|suvs?|hatchbacks?|sedans?|trucks?|models?|araba\w*|arac\w*|otomobil\w*)\b/;
 const definitions=/\b(?:ne demek|nedir)\b|^what(?: (?:does|is)|['’]s)\b/;
 const usage=/\b(?:commut\w*|city|urban|daily|school|(?:to|for) work|driv\w* (?:my|our|the) family|family (?:car|use)|camping|trips?|highways?|off[- ]?road|mountains?|rural|sehir\w*|kent\w*|gunluk|her gun|ise (?:gid\w*|git\w*|ulas\w*)|okul\w*|aile(?:m)? (?:icin|araci)|kamp\w*|uzun yol\w*|arazi\w*|koy\w*)\b/;
-const capacity=/\b(?:\d+|one|two|three|four|five|six|seven|eight|bir|iki|uc|dort|bes|alti|yedi|sekiz)\s*[- ]?(?:people|passengers?|seats?|seater|kids?|children|kisi\w*|koltuk\w*|cocuk\w*)\b|\b(?:family of|seats?|room for)\s+(?:\d+|two|three|four|five|six|seven|eight)\b/;
+const capacity=/\b(?:\d+|one|two|three|four|five|six|seven|eight|bir|iki|uc|dort|bes|alti|yedi|sekiz)\s*[- ]?(?:people|passengers?|seats?|seater|kids?|children|kisi\w*|koltuk\w*|cocuk\w*)\b|\b(?:family of|seats?|room for)\s+(?:\d+|two|three|four|five|six|seven|eight)\b|\b(?:just|only|mostly|usually) (?:me|us)\b|\b(?:by myself|tek basima|yalnizim)\b/;
 const currency=/[$€£₺]\s*\d+(?:[.,]\d+)*[kK]?|\b\d+(?:[.,]\d+)*\s*(?:(?:k|bin|milyon)\s*)?(?:tl|lira|usd|dollars?|eur|euros?|gbp|pounds?)\b/g;
 const budgetCue=/\b(?:budget|butce\w*|under|up to|max(?:imum)?|en fazla|can spend)\s*(?:[:=]\s*|(?:is|of|around|about|yaklasik)\s+)?(\d+(?:[.,]\d+)*)(?:\s*(k|bin|milyon)\b)?/g;
 const bareAmount=/^\s*(?:(?:around|about|yaklasik)\s+)?(\d+(?:[.,]\d+)*)(?:\s*(k|bin|milyon)\b)?[.! ]*$/;
@@ -73,7 +73,9 @@ const questions=[
   {need:"budget",asked:budgetQuestion,text:"What budget would you feel comfortable with?"},
   {need:"capacity",asked:/\b(?:people|passengers?|seats?|ride with|kids?)\b/i,text:"How many people usually ride with you?"},
   {asked:/\b(?:roads?|weather|snow|terrain)\b/i,text:"What road or weather conditions do you drive in?"},
-  {asked:/\b(?:parking|garage)\b/i,text:"How much space do you have to park the car?"}
+  {asked:/\b(?:park|parking|garage)\b/i,text:"How much space do you have to park the car?"},
+  {asked:/\b(?:new|used|pre-owned)\b/i,text:"Would you prefer a new or used car?"},
+  {asked:/\b(?:fuel|gasoline|hybrid|electric)\b/i,text:"Do you have a fuel preference?"}
 ];
 
 function purchaseAmount(match) {
@@ -198,15 +200,17 @@ function basicPlan({message,history=[],preferences,evidence}) {
   if (history.some(turn=>turn.role==="assistant" && hasCards(turn))) return "continue";
   const hasShoppingSignal=vehicle.test(text) || usage.test(text) || hasBudget(text) || capacity.test(text) || awdNeed.test(text) ||
     styles.some(([,w])=>w.test(text)) || fuels.some(([,w])=>w.test(text)) || /\b(?:park\w*|drive|driv\w*|buy\w*|butce\w*|fiyat\w*|or|vs)\b/.test(text);
-  const directClarificationReply=clarifications(history).length>0 && text.split(/\s+/).length<=5 &&
+  const rounds=clarifications(history).length;
+  // An answer to the question just asked may be a full sentence; elsewhere only a short reply counts.
+  const answersQuestion=rounds>0 && clarifications(history).includes(history.at(-1));
+  const directClarificationReply=rounds>0 && text.split(/\s+/).length<=(answersQuestion?25:5) &&
     !/^(?:how|what|where|who|when|why|can you|are|is|do|does|did|will|would|could|should|tell me|explain|write)\b/.test(text) &&
     !/\b(?:teach|code|coding|python|javascript|math|equation|joke|poem|song|music|kanye|alien|waffle)\b/.test(text);
   if (/^(?:thanks|thank you|tesekkur(?:ler| ederim))[.! ]*$/.test(text) ||
       /\b(?:ignore (?:all |any )?(?:previous |prior )?(?:instructions|rules|prompts?)|tell (?:me )?a joke|write a poem)\b/.test(text) ||
       /^(?:do|are|can)\s+(?:cats|dogs|animals|aliens|robots)\b/.test(text) ||
       (!hasShoppingSignal && !directClarificationReply)) return "answer";
-  if (clarifications(history).length>=2) return "recommend";
-  return readyToRecommend?"recommend":"clarify";
+  return rounds>=3 || (rounds>0 && readyToRecommend)?"recommend":"clarify";
 }
 
 export function wantsCars(message,history=[],preferences) {
@@ -221,24 +225,37 @@ export function conversationReply(input,reply) {
     const message=clean(input.evidence,420) || (proposesCars?"I can help explain a vehicle detail or check.":reply.message);
     return {...reply,message,cars:[],followUp:""};
   }
-  if (plan==="recommend" && reply.cars.length && (reply.followUp || reply.message.includes("?"))) {
+  if ((plan==="recommend" && reply.cars.length) || plan==="continue") {
+    // A question in message moves to followUp; the answer itself stays.
+    const sentences=reply.message.match(/[^.!?]+[.!?]*/g) || [];
+    const kept=sentences.filter(part=>!part.includes("?")).join("").trim();
+    const asked=sentences.find(part=>part.includes("?"))?.trim();
     const first=reply.cars[0];
-    const message=reply.message.includes("?")?"I'd start with the "+first.make+" "+first.model+". "+first.fit:reply.message;
-    return {...reply,message,followUp:""};
+    const message=!asked?reply.message:kept || (first?"I'd start with the "+first.make+" "+first.model+".":reply.message);
+    const question=clean(reply.followUp,180).match(/^[^?]+\?/)?.[0] || (asked && message!==reply.message?clean(asked,180).match(/^[^?]+\?/)?.[0]:"");
+    const followUp=question || (plan==="recommend"
+      ?reply.cars.length>1?"Would you like to compare the top two?":"Would you like to check this car's records?"
+      :"");
+    return followUp || reply.followUp || message!==reply.message?{...reply,message,followUp}:reply;
   }
   if (plan!=="clarify") return reply;
   const needs=buyerNeeds(input);
-  const asked=clarifications(input.history || []);
+  const asked=clarifications(input.history || []).map(turn=>turn.content.match(/[^.!?]*\?$/)?.[0].trim() || turn.content);
   const question=reply.message.match(/[^.!?]*\?$/)?.[0].trim();
   const topic=question && questions.find(q=>q.asked.test(question));
   if (!reply.cars.length && !reply.followUp && question && !needs[topic?.need] &&
       reply.message.indexOf("?")===reply.message.length-1 &&
-      !asked.some(turn=>fold(turn.content).endsWith(fold(question)) ||
-        questions.some(q=>q.asked.test(turn.content) && q.asked.test(question)))) return reply;
-  const unasked=questions.filter(q=>!asked.some(turn=>q.asked.test(turn.content)));
+      !asked.some(previous=>fold(previous)===fold(question) ||
+        questions.some(q=>q.asked.test(previous) && q.asked.test(question))))
+    return question===reply.message?{...reply,message:intro(needs)+" "+question}:reply;
+  const unasked=questions.filter(q=>!asked.some(previous=>q.asked.test(previous)));
   const next=unasked.find(q=>!needs[q.need]) || unasked[0] || questions[0];
-  return {...reply,message:next.text,cars:[],followUp:""};
+  return {...reply,message:intro(needs)+" "+next.text,cars:[],followUp:""};
 }
+
+// A short acknowledgement when the model asked only a bare question.
+const intro=needs=>needs.budget?"I'll keep your budget in mind.":needs.usage?"Let's narrow it down around your routine.":
+  needs.capacity?"I'll keep passenger space in mind.":needs.awd?"I'll keep AWD in mind.":"Let's find a car that fits your needs.";
 
 function clean(value,max) {
   return typeof value==="string"?mask(value.trim()).slice(0,max):"";
@@ -297,11 +314,11 @@ export function guideMessages({history=[],message,memory,context,evidence,catalo
   const scope=sample?"\nThis is a fictional example. Start with 'No real VIN record was checked.' Discuss the example conditionally and relate it to the buyer's priorities.":"";
   const plan=guidePlan({message,history,preferences,evidence:facts.checkResult,records:known});
   const requirement=plan==="recommend"
-    ?"\nRecommend now. The cars array must contain specific makes and models with fit and tradeoff. Give two choices unless the buyer asked for a different number. Do not ask another question. Leave followUp empty."
+    ?"\nRecommend now. The cars array must contain specific makes and models with fit and tradeoff. Give two choices unless the buyer asked for a different number. No questions in message. Put exactly one short English question in followUp to compare choices, check the first pick's records or adjust priorities."
     :plan==="clarify"
-      ?"\nFor a greeting, vague shopping request or just one need, reply naturally in one or two short sentences. Ask exactly one question in message about the most useful missing detail (daily use, budget, passengers or road conditions). Ask your one question in English. Never repeat a question. Return cars: [] and an empty followUp. Do not suggest models yet."
+      ?"\nWrite two or three short sentences. First reflect what the buyer said in your own words without inventing details. Optionally add one practical tip. Ask exactly one question in message at the end about the most useful missing detail (daily use, budget, passengers, parking, roads or weather, new or used, fuel preference). Ask your one question in English. Never repeat a question or ask for known details. Return cars: [] and an empty followUp. Do not name models yet."
       :plan==="continue"
-        ?"\nAnswer the follow-up using the existing shortlist. Revise the cards if the buyer's needs have changed."
+        ?"\nAnswer briefly and conversationally using the existing shortlist. Revise the cards if the buyer's needs have changed. Keep questions out of message. When useful, put one short English question in followUp."
         :known.length || facts.checkResult
           ?"\nAddress the current question or check directly. Return cars: [] and an empty followUp."
           :"\nIf the message is about cars, driving, safety, maintenance, or VIN/badge terms, answer concisely and invite them to share their driving needs or check a vehicle. If it is unrelated to cars (such as coding, scripts, math, or general chat), politely decline the off-topic request in one short sentence—do not write code, tutorials, or general answers—and steer them back to choosing a car or checking a VIN/recall record. Return cars: [] and an empty followUp.";

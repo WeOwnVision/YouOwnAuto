@@ -752,7 +752,7 @@ export function setupGuide($,config,openTools,signInResult) {
       const params=new URLSearchParams(location.search);
       const context=["year","make","model"].map(k=>params.get(k)).filter(Boolean).join(" ");
       const shortlist=turns.findLast(t=>t.reply.cars.length);
-      const opening=shortlist?[shortlist]:turns.filter(t=>t.clarification===true).slice(-2);
+      const opening=shortlist?[shortlist]:turns.filter(t=>t.clarification===true).slice(-3);
       const recent=turns.filter(t=>!opening.includes(t)).slice(opening.length-6);
       const history=turns.filter(t=>opening.includes(t) || recent.includes(t)).flatMap(t=>[
         {role:"user",content:[t.display,t.evidence].filter(Boolean).join("\n").slice(0,1400),check:!!t.evidence},

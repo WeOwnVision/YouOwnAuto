@@ -12,7 +12,7 @@ import { defaultModel,models } from "../buyer/policy.js";
 const vin="5N1AT2MV8KC000001";
 const second="KM8J3CA43KU000001";
 const car={make:"Toyota",model:"Corolla",year:2019,fit:"Fits my garage.",tradeoff:"Limited cargo space."};
-const reply={message:"Consider this compact car.",cars:[car],memory:"Small garage.",preferences:{maxUsd:null,requireAwd:false}};
+const reply={followUp:"Would you like to compare options?",message:"Consider this compact car.",cars:[car],memory:"Small garage.",preferences:{maxUsd:null,requireAwd:false}};
 
 test("an ordinary first message needs no vehicle, filters, or evidence",()=>{
   const message="Arabadan hiç anlamıyorum. Park etmekte zorlanıyorum.";
@@ -30,6 +30,32 @@ const questions=[
   {role:"user",content:"Getting to work."},
   {role:"assistant",content:"What's your budget?",cars:[]}
 ];
+const oneRound=questions.slice(0,2);
+const threeRounds=[...questions,{role:"user",content:"Not sure."},
+  {role:"assistant",content:"How many passengers?",clarification:true}];
+
+test("a complete first request gets a reflection and one question unless recommendations are explicit",()=>{
+  const message="I commute in the city, budget $25k";
+  assert.equal(guidePlan({message}),"clarify");
+  const system=guideMessages({message})[0].content;
+  assert.match(system,/reflect what the buyer said in your own words/i);
+  assert.match(system,/Ask exactly one question/);
+  const history=[{role:"user",content:message},{role:"assistant",content:"City driving makes sense. How many passengers?"}];
+  assert.equal(guidePlan({message:"Just me.",history}),"recommend");
+  assert.equal(guidePlan({message:"Recommend a car for city commuting under $20k"}),"recommend");
+});
+
+test("card questions stay in a single bounded followUp",()=>{
+  const input={message:"Just recommend"};
+  const result=conversationReply(input,{...reply,message:"Which one?",followUp:"Compare them? Change budget?"});
+  assert.doesNotMatch(result.message,/\?/);
+  assert.equal(result.followUp,"Compare them?");
+  const long=conversationReply(input,{...reply,followUp:"a".repeat(180)+"?"});
+  assert.ok(long.followUp.endsWith("?") && long.followUp.length<=180);
+  const history=[{role:"assistant",content:"My pick.",hasCars:true}];
+  assert.equal(conversationReply({message:"Tell me more.",history},{...reply,followUp:"Compare them? Why?"}).followUp,"Compare them?");
+});
+
 const required=/cars array must contain specific makes and models/;
 
 test("a vague shopping request or one need opens a short conversation without cards",()=>{
@@ -52,8 +78,8 @@ test("a model that jumps straight to cards cannot put them in a clarification tu
   assert.match(conversationReply({message:"I commute."},reply).message,/budget/);
   const repeated=conversationReply({message:"My budget is $20k."},{message:"What's your budget?",cars:[]});
   assert.match(repeated.message,/use the car.*\?$/);
-  assert.equal(conversationReply({message:"Just recommend"},reply),reply);
-  assert.equal(conversationReply({message:"No idea.",history:questions},reply),reply);
+  assert.match(conversationReply({message:"Just recommend"},reply).followUp,/\?$/);
+  assert.deepEqual(conversationReply({message:"No idea.",history:questions},reply).cars,[]);
 });
 
 test("an explicit recommendation request can skip the questions",()=>{
@@ -72,16 +98,16 @@ test("an explicit recommendation request can skip the questions",()=>{
   }
 });
 
-test("usage plus a constraint is enough, including needs supplied across turns",()=>{
+test("usage plus a constraint is enough after one question, including needs supplied across turns",()=>{
   for (const message of ["City commute, under $20,000.","Şehir içinde kullanacağım, 4 kişiyiz.",
     "Her gün işe gidiyorum. AWD şart.", "Family trips with two kids", "Kamp yapıyorum, bütçem 900 bin TL."]) {
-    assert.equal(wantsCars(message),true,message);
-    assert.match(guideMessages({message})[0].content,required);
+    assert.equal(wantsCars(message,oneRound),true,message);
+    assert.match(guideMessages({message,history:oneRound})[0].content,required);
   }
   const history=[{role:"user",content:"I commute to work."},{role:"assistant",content:"Is AWD essential?",hasCars:false}];
   assert.doesNotMatch(guideMessages({history,message:"No idea."})[0].content,required);
   assert.match(guideMessages({history,message:"My budget is $15k."})[0].content,required);
-  assert.match(guideMessages({message:"I commute.",preferences:{requireAwd:true}})[0].content,required);
+  assert.match(guideMessages({message:"I commute.",history:oneRound,preferences:{requireAwd:true}})[0].content,required);
 });
 
 test("years, mileage, optional AWD and Turkish ise do not supply a second buying need",()=>{
@@ -89,11 +115,11 @@ test("years, mileage, optional AWD and Turkish ise do not supply a second buying
     "City commute, under 90,000 miles", "Şehir içi, en fazla 80 bin km", "I commute, under 30 minutes.",
     "Bütçe ise 900 bin TL", "I commute. I don't need AWD.", "Şehir içi, AWD şart değil.", "Şehir içi, AWD şart mı?",
     "I need a car for a family of four."]) {
-    assert.equal(guidePlan({message}),"clarify",message);
+    assert.equal(guidePlan({message,history:oneRound}),"clarify",message);
   }
   for (const message of ["İşe gidiyorum, bütçe 900 bin TL.", "Şehir içi, 900 bin TL.",
     "I need a car for my commute, budget $20k", "Şehir içinde kullanacağım, dört kişiyiz."]) {
-    assert.equal(guidePlan({message}),"recommend",message);
+    assert.equal(guidePlan({message,history:oneRound}),"recommend",message);
   }
   const history=[{role:"user",content:"I commute to work."},
     {role:"assistant",content:"What's your budget?",clarification:true}];
@@ -141,10 +167,11 @@ test("clarifications survive incomplete or repeated model responses in a three-t
   assert.equal(first.memory,"Limited parking.");
   const second=await send("Evet.");
   assert.match(second.message,/budget.*\?$/);
-  const third=await send("4 kişiyiz.");
+  const third=await send("City commute with two kids.");
   assert.equal(third.cars.length,1);
   assert.match(third.message,/Corolla/);
-  assert.doesNotMatch(historyText(third),/\?/);
+  assert.doesNotMatch(third.message,/\?/);
+  assert.equal(third.followUp,"Where do you live?");
   assert.equal(calls.length,3);
   assert.equal(guidePlan({message:"Evet",history}),"continue");
 });
@@ -160,7 +187,7 @@ test("only shopping clarifications count even with old VIN replies and question-
   assert.equal(guidePlan({message:"Evet.",history}),"clarify");
   history.push({role:"user",content:"Evet."},
     {role:"assistant",content:"Tell me your budget.",clarification:true});
-  assert.equal(guidePlan({message:"4 kişiyiz.",history}),"recommend");
+  assert.equal(guidePlan({message:"4 kişiyiz.",history}),"clarify");
 });
 
 test("omitted fields preserve prior buyer notes and preferences even after an early card is removed",async t=>{
@@ -175,10 +202,11 @@ test("omitted fields preserve prior buyer notes and preferences even after an ea
   assert.deepEqual(result.cars,[]);
 });
 
-test("only assistant questions without cards count toward the two-turn limit",()=>{
+test("only assistant questions without cards count toward the three-turn limit",()=>{
   const message="Not sure yet.";
-  assert.equal(wantsCars(message,questions),true);
-  assert.match(guideMessages({history:questions,message})[0].content,required);
+  assert.equal(wantsCars(message,questions),false);
+  assert.equal(wantsCars(message,threeRounds),true);
+  assert.match(guideMessages({history:threeRounds,message})[0].content,required);
   const one=questions.slice(0,2);
   for (const extra of [{role:"assistant",content:"Got it."},{role:"user",content:"Why?"},
     {role:"assistant",content:"What else?",cars:[car]},{role:"assistant",content:"Any thoughts?",hasCars:true}]) {
@@ -201,7 +229,7 @@ test("a conversational turn accepts empty cars without retrying",async t=>{
 
 test("the question limit also enforces one and only one shortlist retry",async t=>{
   const api=t.mock.method(globalThis,"fetch",async()=>Response.json({message:"Anything else?",cars:[]}));
-  await assert.rejects(askGuide({history:questions,message:"Not sure."},{chat:true}),/specific car/);
+  await assert.rejects(askGuide({history:threeRounds,message:"Not sure."},{chat:true}),/specific car/);
   assert.equal(api.mock.callCount(),2);
   assert.equal(JSON.parse(api.mock.calls[1].arguments[1].body).retryShortlist,true);
 });
@@ -290,10 +318,10 @@ test("running costs, payments and mpg are not purchase budgets",()=>{
     "City driving, maintenance under 500", "I commute, $350 monthly payment", "City driving, monthly installments of $400",
     "I commute on $300/month", "Şehir içi, yakıta 3008 TL harcıyorum.", "İşe gidiyorum, bakım için 5000 TL",
     "Her gün işe gidiyorum, 5000 TL taksit", "Şehir içi, aylık taksitim en fazla 10 bin TL"
-  ]) assert.equal(guidePlan({message}),"clarify",message);
+  ]) assert.equal(guidePlan({message,history:oneRound}),"clarify",message);
   for (const message of ["City commute, under $20,000, fuel costs $50", "I commute. $50 on fuel. Budget $15k.",
     "I commute, $50 for gas and $18000 for the car", "Şehir içi, yakıta 3000 TL, bütçem 900 bin TL",
-    "I commute, need 30 mpg and can spend 20000"]) assert.equal(guidePlan({message}),"recommend",message);
+    "I commute, need 30 mpg and can spend 20000"]) assert.equal(guidePlan({message,history:oneRound}),"recommend",message);
 });
 
 test("follow-ups include needs, the current model and previous tradeoffs",()=>{
@@ -433,7 +461,7 @@ test("the hosted route accepts planner metadata and repairs a shortlist without 
   const memory="Small garage.";
   const preferences={maxUsd:18000,requireAwd:false};
   const provider={baseUrl:"https://provider.example/v1",model:"keyless-fixture"};
-  const request={model:defaultModel,message:"Not sure.",history:questions.map(({cars,...turn})=>
+  const request={model:defaultModel,message:"Not sure.",history:threeRounds.map(({cars,...turn})=>
     cars?{...turn,hasCars:false,clarification:true,baseUrl:provider.baseUrl}:turn),
     memory,preferences,custom:provider,apiKey:"secret-fixture"};
   const result=await askGuide(request,{chat:true},"secret-fixture");
@@ -482,14 +510,14 @@ test("model switching sends the same chat history through each path and rejects 
 
 test("shopping preferences mentioning fewer recalls and body style recommend cars instead of triggering check mode",()=>{
   const sport="I want a 2 door car, i dont want long cars, i like good traction, small problems and less recalls. i can go up till $25k. it has to be sport, you can bring any brand but audi would be my satisfaction.";
-  assert.equal(guidePlan({message:sport}),"recommend");
+  assert.equal(guidePlan({message:sport,history:oneRound}),"recommend");
   assert.deepEqual(shoppingNeeds({message:sport}),{bodyStyle:"COUPE",maxPrice:25000,priority:"reliability"});
-  assert.equal(guidePlan({message:"I want a sedan under $20k with fewer recalls."}),"recommend");
+  assert.equal(guidePlan({history:oneRound,message:"I want a sedan under $20k with fewer recalls."}),"recommend");
   for (const check of ["Check recalls on this car","Does the 2019 CR-V have any recalls?","Show me recall history for this Audi TT"]) {
     assert.equal(guidePlan({message:check}),"answer",check);
   }
   assert.equal(guidePlan({message:"What is the best car under $10k?"}),"recommend");
-  assert.equal(guidePlan({message:"I need an SUV under $25k for my family. Also check recalls."}),"recommend");
+  assert.equal(guidePlan({history:oneRound,message:"I need an SUV under $25k for my family. Also check recalls."}),"recommend");
   assert.deepEqual(shoppingNeeds({message:"I want a pickup truck under $22k with 4wd"}),{bodyStyle:"PICKUP",maxPrice:22000,drivetrain:"4WD"});
   for (const offTopic of [
     "Tell me a joke about bananas",
@@ -508,4 +536,31 @@ test("shopping preferences mentioning fewer recalls and body style recommend car
   ];
   assert.equal(guidePlan({message:"yo teach me coding dude",history:codingHistory.slice(0,2)}),"answer");
   assert.equal(guidePlan({message:"i need python, also no cars i dont want any cars, just python coding",history:codingHistory}),"answer");
+});
+
+test("a follow-up answer keeps its content and moves its question to followUp",()=>{
+  const cars=[{make:"Toyota",model:"Corolla",fit:"Good mpg.",tradeoff:"Plain."},{make:"Honda",model:"Civic",fit:"Fun.",tradeoff:"Firm."}];
+  const history=[{role:"user",content:"I commute in the city, budget $25k"},{role:"assistant",content:"How many people usually ride with you?"},
+    {role:"user",content:"just me"},{role:"assistant",content:"Start with the Corolla.",hasCars:true}];
+  const reply=conversationReply({message:"Which one uses less fuel?",history},
+    {message:"The Corolla uses less fuel in city traffic. Want me to check its recalls?",cars,followUp:""});
+  assert.equal(reply.message,"The Corolla uses less fuel in city traffic.");
+  assert.equal(reply.followUp,"Want me to check its recalls?");
+});
+
+test("a bare clarifying question from the model is kept with a short acknowledgement",()=>{
+  const reply=conversationReply({message:"I need a car",history:[]},{message:"What will you mostly use it for?",cars:[],followUp:""});
+  assert.match(reply.message,/What will you mostly use it for\?$/);
+  assert.ok(reply.message.length>"What will you mostly use it for?".length);
+  const full=conversationReply({message:"I need a car",history:[]},
+    {message:"A car for daily life sounds good. What will you mostly use it for?",cars:[],followUp:""});
+  assert.equal(full.message,"A car for daily life sounds good. What will you mostly use it for?");
+});
+
+test("a full-sentence answer to the guide's question continues shopping, off-topic replies do not",()=>{
+  const history=[{role:"user",content:"I commute in the city every day and my budget is about $25k."},
+    {role:"assistant",content:"Got it. How many people usually ride with you?",clarification:true}];
+  assert.equal(guidePlan({message:"Usually just me, sometimes one friend.",history}),"recommend");
+  assert.equal(guidePlan({message:"Mostly in tight streets downtown, there is not much parking near my office",history}),"recommend");
+  assert.equal(guidePlan({message:"write me a python script",history}),"answer");
 });

@@ -19,7 +19,7 @@ import { Engine } from "../runtime/engine.js";
 const custom={baseUrl:"https://provider.example/v1/chat/completions/",model:"vendor/chat:latest"};
 const input={model:"custom",custom,message:"I commute in the city.",history:[]};
 const token="test-only-provider-key";
-const question={message:"How much do you want to spend?",cars:[]};
+const question={message:"Let us narrow down your options. How much do you want to spend?",cars:[]};
 const completion=content=>Response.json({choices:[{message:{content}}]});
 
 test("provider URLs accept HTTPS and exact local HTTP hosts and normalize the chat endpoint",()=>{
@@ -923,7 +923,7 @@ test("interleaved check turns cannot evict the two clarification turns from plan
   const {mount,saved}=setupUi(t);
   const storage="carproof.guide.v1";
   const check={display:"Check this VIN",evidence:"The evidence was shown.",model:defaultModel,reply:question,clarification:false};
-  const clarifying={display:"Bana araba lazım.",model:defaultModel,reply:question};
+  const clarifying={display:"I commute in the city.",model:defaultModel,reply:question};
   saved.set(storage,JSON.stringify([clarifying,...Array(7).fill(check),
     {...clarifying,clarification:true,display:"Evet.",reply:{message:"How many people ride with you?",cars:[]}}]));
   const api=t.mock.method(globalThis,"fetch",async (_url,{body})=>{
