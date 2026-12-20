@@ -1,7 +1,7 @@
 import { catalogLink, guidePlan, historyText, splitVin } from "./advisor.js";
 import { listingLabel, listingLine, listingReference } from "./listing-reference.js";
 import { setupGuideProvider } from "./guide-provider.js";
-import { checkKeyHost, isKeyModel, normalizeBaseUrl, normalizeKey, providers, validateOpenRouterModel } from "./providers.js";
+import { checkKeyHost, isKeyModel, normalizeBaseUrl, normalizeKey, providerForKey, providers, validateOpenRouterModel } from "./providers.js";
 import { checkResponse } from "./model-response.js";
 import { guideTurn, approvedAudit,auditPeerAvailable,auditNotConfigured } from "./networks.js";
 import { services } from "./adapters.js";
@@ -154,7 +154,25 @@ export function setupGuide($,config,openTools,signInResult) {
     }
     updatePrivacy();
   };
-  routerKey.oninput=routerModel.oninput;
+  routerKey.oninput=()=>{
+    try {
+      const rawToken=normalizeKey(routerKey.value);
+      const detected=rawToken?providerForKey(rawToken,{strict:true}):null;
+      if (picker.value!=="custom" && detected && detected!=="openrouter") {
+        lastOpenRouterChoice=picker.value;
+        picker.value="custom";
+        try {sessionStorage.setItem(preference,"custom");} catch {}
+        routerKey.value="";
+        $("guideProviderSelect").value=detected;
+        $("guideProviderSelect").onchange();
+        $("guideCustomKey").value=rawToken;
+        $("guideCustomKey").oninput();
+        stage();
+        return;
+      }
+    } catch {}
+    routerModel.oninput();
+  };
   if (quickProvider) {
     quickProvider.onchange=()=>{
       const val=quickProvider.value;

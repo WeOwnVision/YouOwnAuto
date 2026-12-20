@@ -1108,3 +1108,25 @@ test("provider widget remembers saved baseUrl, model, key and recent model sugge
   assert.equal($("guideCustomKey").value,"sk-proj-judge-key");
   assert.ok($("guideModelSuggestions").children.some(o=>o.value==="gpt-5.4"));
 });
+
+test("pasting an Otari key into the Guide key box switches automatically to Otari",async t=>{
+  const {mount}=setupUi(t,null);
+  const requests=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    requests.push({url,options});
+    return completion(JSON.stringify(question));
+  });
+  const $=mount();
+  enter($,"guideKey","otk_test_otari_auto_switch");
+  assert.equal($("chatModel").value,"custom");
+  assert.equal($("guideProviderSelect").value,"otari");
+  assert.equal($("guideBaseUrl").value,OtariConnect.ROUTER);
+  assert.equal($("guideCustomModel").value,OtariConnect.MODEL);
+  assert.equal($("guideCustomKey").value,"otk_test_otari_auto_switch");
+  assert.equal($("guideKey").value,"");
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].url,OtariConnect.ROUTER+"/chat/completions");
+  assert.equal(requests[0].options.headers.Authorization,"Bearer otk_test_otari_auto_switch");
+});
