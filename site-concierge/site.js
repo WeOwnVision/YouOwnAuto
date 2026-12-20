@@ -11,7 +11,7 @@ export class AssistantMount {
   static provenanceGuard = null;
 
   static async start() {
-    // The agent panel is off the pages for now (see partials/agent-panel.html): nothing to boot.
+    // Only boot on pages that mount #agent-app (such as index.html).
     if (!document.querySelector("#agent-app")) return null;
     const status = document.querySelector("#assistant-status");
     const siteBase = new URL("./", import.meta.url).href;

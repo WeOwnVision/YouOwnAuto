@@ -589,6 +589,12 @@ export class CarProofResearchPage {
     } catch (err) {
       return { ok: false, reason: err.message, field: "url" };
     }
+    if (!updateUi && typeof window !== "undefined" && typeof window.confirm === "function") {
+      const sameOrigin = target.origin === window.location?.origin;
+      if (!sameOrigin && !window.confirm(`Inspect external Open Agentic Web site ${target.origin} (reads agent-manifest.json and links.json)?`)) {
+        return { ok: false, reason: "Visitor declined external peer inspection.", field: "url", origin: target.origin };
+      }
+    }
     this.recordTrace("Dynamic Peer Resolver", target.manifestUrl, `Inspecting manifest on ${target.origin}`);
     const report = await DynamicPeerResolver.inspect(url);
     const result = report.ok ? report : { ok: false, reason: report.error, field: "url", origin: report.origin };

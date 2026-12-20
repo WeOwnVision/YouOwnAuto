@@ -19,10 +19,21 @@ export class DynamicPeerResolver {
     if (!raw) {
       throw new Error("Enter a peer agentic website URL (https://... or http://localhost:...).");
     }
+    if (raw.startsWith(".") || raw.startsWith("/")) {
+      throw new Error("Enter a full peer site URL (for example https://example.com), not a relative path.");
+    }
     const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     const parsed = new URL(withScheme);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       throw new Error("Only http:// and https:// URLs are supported.");
+    }
+    const host = parsed.hostname;
+    const validHost =
+      host === "localhost" ||
+      host === "::1" ||
+      (host.includes(".") && !host.startsWith(".") && !host.endsWith(".") && !host.includes(".."));
+    if (!validHost) {
+      throw new Error("Enter a valid peer hostname (for example https://example.com).");
     }
 
     let basePath = parsed.pathname.replace(/\/+$/, "");

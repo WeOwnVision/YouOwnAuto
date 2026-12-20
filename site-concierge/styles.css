@@ -73,6 +73,13 @@ a { color: var(--ink); text-underline-offset: 3px; }
 .shell { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .shell:has(> .agent-panel) { grid-template-columns: minmax(0, 1fr) var(--agent-w); }
 .shell-main { min-width: 0; }
+.agent-drawer-wrap { margin-top: 20px; }
+.agent-drawer { background: var(--obsidian); color: var(--on-dark); border: 1px solid var(--slate-line); border-radius: var(--radius); overflow: hidden; }
+.agent-drawer-summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 14px 20px; font-weight: 600; font-size: 14px; color: var(--on-dark); }
+.agent-drawer-summary::-webkit-details-marker { display: none; }
+.agent-drawer-summary:hover { background: var(--slate); }
+.agent-drawer-hint { margin-left: auto; color: var(--on-dark-2); font-size: 12px; font-weight: 400; }
+.agent-drawer .agent-panel { position: static; height: auto; overflow: visible; border-left: 0; border-top: 1px solid var(--slate-line); }
 .agent-panel {
   position: sticky;
   top: var(--topbar-h);
