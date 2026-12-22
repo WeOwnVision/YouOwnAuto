@@ -1,7 +1,7 @@
 import { catalogLink, guidePlan, historyText, splitVin } from "./advisor.js";
 import { listingLabel, listingLine, listingReference } from "./listing-reference.js";
 import { setupGuideProvider } from "./guide-provider.js";
-import { checkKeyHost, isKeyModel, normalizeBaseUrl, normalizeKey, providerForKey, providers, validateOpenRouterModel } from "./providers.js";
+import { checkKeyHost, isKeyModel, isLocalProvider, normalizeBaseUrl, normalizeKey, providerForKey, providers, validateOpenRouterModel } from "./providers.js";
 import { checkResponse } from "./model-response.js";
 import { guideTurn, approvedAudit,auditPeerAvailable,auditNotConfigured } from "./networks.js";
 import { services } from "./adapters.js";
@@ -81,17 +81,18 @@ export function setupGuide($,config,openTools,signInResult) {
   picker.add(new Option("Other OpenRouter model…","openrouter-other"));
   picker.add(new Option("Your own API","custom"));
   if (quickProvider) {
-    quickProvider.append(new Option("OpenRouter","openrouter"));
     for (const [id,p] of Object.entries(providers)) {
-      if (id!=="openrouter") quickProvider.append(new Option(p.label,id));
+      quickProvider.append(new Option(p.label,id));
     }
   }
   let lastOpenRouterChoice=connectedKey && !config?.chat?freeModel:defaultModel;
   if (connectedKey && !config?.chat) picker.value=freeModel;
   let hasStoredCustom=false;
   try {hasStoredCustom=!!sessionStorage.getItem(storageKey+".provider");} catch {}
+  let savedPref=null;
   try {
     const saved=sessionStorage.getItem(preference);
+    savedPref=saved;
     const forPhotos=sessionStorage.getItem(photoSignIn)==="custom";
     if (signInResult) sessionStorage.removeItem(photoSignIn);
     if (saved==="openrouter-other" || (saved==="custom" && forPhotos)) picker.value=saved;
@@ -108,6 +109,13 @@ export function setupGuide($,config,openTools,signInResult) {
     const id=sessionStorage.getItem(storageKey+".routerModel");
     if (id) routerModel.value=validateOpenRouterModel(id);
   } catch {}
+  if (!config?.chat && !connectedKey && !savedPref && !tabSetup) {
+    picker.value="custom";
+    if (!hasStoredCustom && $("guideProviderSelect")) {
+      $("guideProviderSelect").value="otari";
+      $("guideProviderSelect").onchange?.();
+    }
+  }
   connect.onclick=async()=>{
     if (!canConnect() || connect.disabled) return;
     connect.disabled=true;
@@ -213,13 +221,32 @@ export function setupGuide($,config,openTools,signInResult) {
   }
   // The page makes room for the open chat: hero.css moves the car stage beside or above it.
   function dock(visible) { document.documentElement?.classList?.toggle("guide-open",visible); }
+  function hasProviderReady() {
+    if (config?.chat && !otherRouter()) return true;
+    if (picker.value==="custom") {
+      if (!provider.hasSavedConfig()) return false;
+      try {return !!provider.currentKey() || isLocalProvider(provider.currentBase());} catch {return false;}
+    }
+    return !!openRouterKey();
+  }
+  function idlePlaceholder(expanded=false) {
+    if (!hasProviderReady()) return "Connect your provider to chat with agent…";
+    return expanded?"Message YourOwnAuto…":"Ask YourOwnAuto to find a car…";
+  }
+  function syncPlaceholder() {
+    if (pendingReview) input.placeholder="Review the VIN to continue…";
+    else if (busy) input.placeholder="Working on your message…";
+    else if (files.size || typedVin) input.placeholder="Continue with attachments…";
+    else if (!body.hidden) input.placeholder=idlePlaceholder(true);
+    else input.placeholder=turns.length && hasProviderReady()?"Continue your conversation…":idlePlaceholder(false);
+  }
   function open() {
     if (guide.hidden) return;
     if (body.hidden) {
       body.hidden=false;
       guide.classList.add("expanded");
       dock(true);
-      input.placeholder="Message YourOwnAuto…";
+      syncPlaceholder();
       scroll();
     }
   }
@@ -228,8 +255,7 @@ export function setupGuide($,config,openTools,signInResult) {
     body.hidden=true;
     guide.classList.remove("expanded");
     dock(false);
-    input.placeholder=pendingReview?"Review the VIN to continue…":busy?"Working on your message…":
-      files.size || typedVin?"Continue with attachments…":turns.length?"Continue your conversation…":"Ask YourOwnAuto to find a car…";
+    syncPlaceholder();
     input.blur();
   }
   function resize() {
@@ -305,6 +331,7 @@ export function setupGuide($,config,openTools,signInResult) {
         :" This guide uses your OpenRouter key saved in this browser. Disconnect stops its use on this page.";
       if (needsPhotoKey() || (!custom && !otherRouter() && !picker.value.endsWith(":free"))) privacy.textContent+=" OpenRouter charges may apply.";
     }
+    syncPlaceholder();
   }
   function stage() {
     const strip=$("staged");

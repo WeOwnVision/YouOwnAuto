@@ -221,10 +221,15 @@ test("Connect is available only for standalone chat with OpenRouter sign-in supp
   const {mount}=setupUi(t,null);
   const available=t.mock.method(OpenRouterConnect,"isAvailable",()=>false);
   let $=mount();
+  assert.equal($("chatModel").value,"custom");
+  assert.equal($("guideProviderSelect").value,"otari");
+  assert.equal($("chatInput").placeholder,"Connect your provider to chat with agent…");
+  selectChat($,defaultModel);
   assert.equal($("guideConnect").hidden,true);
   assert.equal($("guideAuth").hidden,false);
   available.mock.mockImplementation(()=>true);
   $=mount();
+  selectChat($,defaultModel);
   assert.equal($("guideConnect").hidden,false);
   assert.match(guideView,/<button type="button" id="guideConnect"[^>]*>Connect with OpenRouter \(free\)<\/button>/);
   assert.match(guideView,/id="guideConnection" aria-live="polite"/);
@@ -1117,6 +1122,7 @@ test("pasting an Otari key into the Guide key box switches automatically to Otar
     return completion(JSON.stringify(question));
   });
   const $=mount();
+  selectChat($,defaultModel);
   enter($,"guideKey","otk_test_otari_auto_switch");
   assert.equal($("chatModel").value,"custom");
   assert.equal($("guideProviderSelect").value,"otari");

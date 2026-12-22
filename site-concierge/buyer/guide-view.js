@@ -88,7 +88,7 @@ export const guideView=`
           <label id="guideAuth" hidden>OpenRouter key
             <input id="guideKey" type="password" autocomplete="off" placeholder="Remembered in this tab only">
           </label>
-          <small id="privacy">Chat uses OpenRouter. VIN lookups require approval.</small>
+          <small id="privacy">Connect your provider to chat. VIN lookups require approval.</small>
         </div>
       </details>
       <div id="guideError" role="alert" hidden></div>
@@ -96,7 +96,7 @@ export const guideView=`
     </div>
     <form id="composer">
       <button type="button" id="attach" class="icon-button" title="Attach a VIN or AWD badge" aria-label="Attach a VIN or AWD badge" aria-controls="attachBox" aria-expanded="false">${clip}</button>
-      <textarea id="chatInput" rows="1" maxlength="1600" aria-label="Message YourOwnAuto" aria-controls="chatBody" placeholder="Ask YourOwnAuto to find a car…"></textarea>
+      <textarea id="chatInput" rows="1" maxlength="1600" aria-label="Message YourOwnAuto" aria-controls="chatBody" placeholder="Connect your provider to chat with agent…"></textarea>
       <button type="submit" id="sendChat" aria-label="Send message">${up}</button>
     </form>
   </section>`;
