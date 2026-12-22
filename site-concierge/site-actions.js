@@ -1,6 +1,6 @@
 // Registers YourOwnAuto operations with the browser agent runtime.
 // VIN decoding and seller-claim checks are intentionally NOT local agent tools here:
-// the agent delegates them cross-origin to the YourOwnAuto NHTSA Audit Node via links.json.
+// the agent delegates them cross-origin to the YourOwnAuto NHTSA Audit Node via its configured partner URL and consent card.
 import { App } from "./script.js";
 import { VehicleResearch } from "./lib/vehicle-research.js";
 import { BODY_STYLES, DRIVETRAINS, FUELS, PRIORITIES, SORTS, getListing, searchListings, matchModels } from "./listing-search.js";

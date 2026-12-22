@@ -479,7 +479,7 @@ $("buyer").onsubmit=async e=>{
 $("download").onclick=()=>{
   const a=node("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}));
-  a.download="carproof-"+result.mode+"-"+Date.now()+".json";
+  a.download="yourownauto-"+result.mode+"-"+Date.now()+".json";
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 };

@@ -40,7 +40,7 @@ async function runNetwork({question,answer,audit,signal,record=()=>{}}) {
     const name=ctx.network.name;
     const top=ctx.isTop && name===main && agent==="concierge_assistant";
     if (!top && !(consent && !ctx.isTop && name===peer && agent==="vin_audit_specialist" &&
-        ctx.baseOrigin===ORIGINS.auditNodeOrigin)) throw Error("Unexpected CarProof network.");
+        ctx.baseOrigin===ORIGINS.auditNodeOrigin)) throw Error("Unexpected YourOwnAuto network.");
     const spec=ctx.network.getAgentSpec(agent);
     const {toolByName}=await buildToolTable(ctx,spec,chain,parent);
     async function read(tool,args={}) {
@@ -77,7 +77,7 @@ async function runNetwork({question,answer,audit,signal,record=()=>{}}) {
       const response=await dispatchToolCall(ctx,remote,{request:question},parent,chain);
       if (!consent || !audit.result || !response?.text) {
         const failed=ctx.trace.events.find(e=>e.kind==="remote_call" && e.status==="error");
-        const detail=failed?.error?.match(/Missing published read action: website_\w+|Read failed: website_\w+|Unexpected CarProof network\./)?.[0];
+        const detail=failed?.error?.match(/Missing published read action: website_\w+|Read failed: website_\w+|Unexpected YourOwnAuto network\./)?.[0];
         throw Error(detail || "The audit network did not return a result.");
       }
       return response.text;
