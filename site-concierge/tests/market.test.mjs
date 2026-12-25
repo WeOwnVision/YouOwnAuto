@@ -122,11 +122,14 @@ test("listings carry an EPA-tested engine, a gearbox and a fuel type", () => {
   const withEngine = buyerCars.filter(c => c.engine);
   assert.ok(withEngine.length / buyerCars.length > 0.85);
   for (const c of withEngine) {
-    assert.ok(c.engine.hp > 0 && c.engine.label.includes(c.engine.hp + " hp") && c.engine.transmission, c.id);
+    // hp is null for the few cars whose power EPA does not list; their label names no power.
+    assert.ok(c.engine.hp === null ? !/hp/.test(c.engine.label) : c.engine.hp > 0 && c.engine.label.includes(c.engine.hp + " hp"), c.id);
+    assert.ok(c.engine.transmission, c.id);
     assert.ok(["Gasoline", "Hybrid", "Plug-in hybrid", "Electric"].includes(c.engine.fuel), c.id);
     if (c.engine.fuel === "Electric") assert.equal(c.engine.liters, 0, c.id);
     else assert.ok(c.engine.liters > 0 && c.engine.label.includes(" L"), c.id);
   }
+  assert.ok(withEngine.filter(c => c.engine.hp === null).length / withEngine.length < 0.01);
   const fuels = new Set(withEngine.map(c => c.engine.fuel));
   for (const fuel of ["Gasoline", "Hybrid", "Plug-in hybrid", "Electric"]) assert.ok(fuels.has(fuel), fuel);
   assert.ok(buyerCars.filter(c => c.claimed.model === "Model 3" && c.engine).every(c => c.engine.fuel === "Electric"));

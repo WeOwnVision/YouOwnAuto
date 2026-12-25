@@ -658,7 +658,7 @@ export class VehicleResearch {
 
   /**
    * Tested configurations of one model in one model year:
-   * [{ model, hp, displacementL, cylinders, transmission, gears, drive }].
+   * [{ model, hp, displacementL, cylinders, transmission, gears, drive }]; hp 0: no believable rating.
    * Files before 2010 list manufacturer groups (Lexus under TOYOTA), so when the make has
    * no match the whole year is searched by model name.
    */
@@ -706,7 +706,7 @@ export class VehicleResearch {
         .every((t) => t === base || GENERIC.has(t) || own.has(t) || /^\d+$/.test(t))
     );
     const chosen = sameName.length ? sameName : plain.length ? plain : fits;
-    const values = [...new Set(chosen.map((r) => r.hp))].sort((a, b) => a - b);
+    const values = [...new Set(chosen.map((r) => r.hp).filter((hp) => hp > 0))].sort((a, b) => a - b);
     if (!values.length) return null;
     return values.length === 1 ? String(values[0]) : `${values[0]}–${values[values.length - 1]}`;
   }
@@ -726,7 +726,7 @@ export class VehicleResearch {
       const drive = awd ? DRIVE[4] : DRIVE[r.drive] || "";
       const key = JSON.stringify([engine, transmission, drive]);
       const g = groups.get(key) || { epaModel: r.model, engine, transmission, drive, hp: new Set() };
-      g.hp.add(r.hp);
+      if (r.hp > 0) g.hp.add(r.hp);
       groups.set(key, g);
     }
     return [...groups.values()].map((g) => {
@@ -736,7 +736,7 @@ export class VehicleResearch {
         vehicleClass: "",
         powertrain: /hybrid/i.test(g.engine) ? "Hybrid" : g.engine === "electric" ? "EV" : "Gasoline",
         engine: g.engine,
-        horsepower: hp.length === 1 ? String(hp[0]) : `${hp[0]}–${hp[hp.length - 1]}`,
+        horsepower: !hp.length ? null : hp.length === 1 ? String(hp[0]) : `${hp[0]}–${hp[hp.length - 1]}`,
         transmission: g.transmission,
         drive: g.drive,
         fuelType: "",
