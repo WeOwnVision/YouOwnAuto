@@ -69,6 +69,10 @@ export class AssistantMount {
         "The assistant could not load. The research tools above still work.";
       console.error("Assistant startup failed", error);
       return null;
+    } finally {
+      // The Guide waits for this after a sign-in: the panel above has saved the key by now (buyer/guide.js).
+      document.documentElement.dataset.assistantReady = "1";
+      dispatchEvent(new Event("yourownauto:assistant-ready"));
     }
   }
 

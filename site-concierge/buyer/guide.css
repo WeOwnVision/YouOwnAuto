@@ -123,6 +123,15 @@
 #guideQuickProvider, #guideRouterField, #guideAuth, #guideConnect, #guideOtariConnect, #guideConnection { flex: none; margin: 4px 20px; }
 #guideConnection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; }
 #guideConnection button { color: var(--accent); background: transparent; border: 0; padding: 5px 0; text-decoration: underline; }
+#guideStart { flex: none; display: grid; gap: 8px; padding: 14px 20px 10px; border-top: 1px solid var(--line); }
+#guideStart strong { font-size: 14px; }
+#guideStart .btn-primary, #guideStart .btn-secondary { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 11px 15px; border-radius: 12px; text-align: left; }
+#guideStart button b { font-size: 15px; }
+#guideStart button span { font-size: 12.5px; font-weight: 400; opacity: .85; }
+#guideStart small { color: var(--ink-2); font-size: 11.5px; line-height: 1.45; }
+#guide .guide-link { justify-self: start; align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--ink-2); font-size: 12.5px; text-decoration: underline; }
+#guide #guideBack { margin: 4px 20px; }
+#guideStart[hidden], #guideSettings[hidden], #guideProvider label[hidden], #guide .guide-link[hidden], #chatModel[hidden] { display: none; }
 #guideProvider { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 20px; }
 #guideProvider label { min-width: 0; }
 #guideProvider small { grid-column: 1 / -1; color: var(--ink-2); font-size: 12px; }

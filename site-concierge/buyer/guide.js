@@ -68,6 +68,30 @@ export function setupGuide($,config,openTools,signInResult) {
   const tabSetup=savedTabSetup();
   let connectedKey=tabSetup?.kind==="openrouter"?tabSetup.key:"";
   let showOverride=false;
+  // Set when a sign-in leaves this page, so that the chat opens again when the visitor is back.
+  const leftForSignIn=storageKey+".signIn", draft=storageKey+".draft", keyForm=storageKey+".keyForm";
+  // Without a provider the chat shows two choices. The form comes only after "I have an API key".
+  let wantsKeyForm=false,returning=false;
+  try {wantsKeyForm=sessionStorage.getItem(keyForm)==="1";} catch {}
+  const choosing=()=>!config?.chat && !wantsKeyForm && !returning && !hasProviderReady();
+  function showKeyForm(on) {
+    wantsKeyForm=on;
+    try {on?sessionStorage.setItem(keyForm,"1"):sessionStorage.removeItem(keyForm);} catch {}
+    if (on) $("guideSettings").open=true;
+  }
+  // The unsent message comes back after the sign-in. A message with a VIN is not stored.
+  function leaveForSignIn() {
+    try {
+      sessionStorage.setItem(leftForSignIn,"1");
+      sessionStorage.removeItem(draft);
+      const {vin,text}=splitVin(input.value);
+      if (text && !vin) sessionStorage.setItem(draft,text);
+    } catch {}
+  }
+  function signInReport(message,level) {
+    if (level==="warn") try {sessionStorage.removeItem(leftForSignIn);} catch {}
+    error(message);
+  }
   const openRouterKey=()=>routerKey.value.trim() || (directChat()?connectedKey:"");
   const photoKeyError=()=>canConnect()
     ?"Qwen photo analysis may require credits. Connect with OpenRouter, paste a key or remove the photos."
@@ -122,8 +146,10 @@ export function setupGuide($,config,openTools,signInResult) {
     try {
       if (picker.value==="custom" && needsPhotoKey()) sessionStorage.setItem(photoSignIn,"custom");
       else sessionStorage.removeItem(photoSignIn);
-      await OpenRouterConnect.connect(OpenRouterConnect.keyLabel("YourOwnAuto Guide"),error);
+      leaveForSignIn();
+      await OpenRouterConnect.connect(OpenRouterConnect.keyLabel("YourOwnAuto Guide"),signInReport);
     } catch {
+      try {sessionStorage.removeItem(leftForSignIn);} catch {}
       error("Could not start OpenRouter sign-in. Try again or paste your key.");
     } finally {connect.disabled=busy;}
   };
@@ -132,14 +158,46 @@ export function setupGuide($,config,openTools,signInResult) {
       if (!directChat() || otariConnect.disabled || !OtariConnect.isAvailable()) return;
       otariConnect.disabled=true;
       try {
-        await OtariConnect.connect(error,provider.providerId()==="otari_eu"?"eu":"us");
+        leaveForSignIn();
+        await OtariConnect.connect(signInReport,provider.providerId()==="otari_eu"?"eu":"us");
       } catch {
+        try {sessionStorage.removeItem(leftForSignIn);} catch {}
         error("Could not start Otari sign-in. Try again or paste your key.");
       } finally {otariConnect.disabled=busy;}
     };
   }
+  function selectProvider(id) {
+    quickProvider.value=id;
+    quickProvider.onchange();
+  }
+  $("startOpenRouter").onclick=()=>{
+    if (canConnect()) return connect.onclick();
+    selectProvider("openrouter");
+    routerKey.focus();
+    error("Sign-in cannot open from this page. Create a free key at openrouter.ai/settings/keys and paste it here.");
+  };
+  $("startKey").onclick=()=>{
+    error();
+    showKeyForm(true);
+    stage();
+    $("guideCustomKey").focus();
+  };
+  $("startOtari").onclick=()=>{
+    if (!["otari","otari_eu"].includes(provider.providerId())) {
+      $("guideProviderSelect").value="otari";
+      $("guideProviderSelect").onchange();
+    }
+    return otariConnect.onclick();
+  };
+  $("guideBack").onclick=()=>{
+    error();
+    showKeyForm(false);
+    stage();
+    $("startOpenRouter").focus();
+  };
   disconnect.onclick=()=>{
     connectedKey="";
+    showKeyForm(false);
     if (picker.value==="custom") provider.clearKey();
     error();
     stage();
@@ -196,6 +254,7 @@ export function setupGuide($,config,openTools,signInResult) {
         $("guideProviderSelect").onchange();
       }
       try {sessionStorage.setItem(preference,picker.value);} catch {}
+      showKeyForm(true);
       error();
       stage();
     };
@@ -203,11 +262,13 @@ export function setupGuide($,config,openTools,signInResult) {
   picker.onchange=()=>{
     if (picker.value!=="custom") lastOpenRouterChoice=picker.value;
     try {sessionStorage.setItem(preference,picker.value);} catch {}
+    if (!config?.chat) showKeyForm(true);
     error();
     stage();
   };
 
-  function scroll() { scroller.scrollTop=scroller.scrollHeight; }
+  // Before the first message the top of the welcome text matters, not its end.
+  function scroll() { scroller.scrollTop=thread.childElementCount || !$("working").hidden?scroller.scrollHeight:0; }
   function error(message="") {
     try {checkResponse(message,usedKeys);} catch {message="The service returned an unsafe response.";}
     $("guideError").textContent=message;
@@ -230,7 +291,7 @@ export function setupGuide($,config,openTools,signInResult) {
     return !!openRouterKey();
   }
   function idlePlaceholder(expanded=false) {
-    if (!hasProviderReady()) return "Connect your provider to chat with agent…";
+    if (!hasProviderReady()) return "Connect a model to chat…";
     return expanded?"Message YourOwnAuto…":"Ask YourOwnAuto to find a car…";
   }
   function syncPlaceholder() {
@@ -263,7 +324,7 @@ export function setupGuide($,config,openTools,signInResult) {
     input.style.height=Math.min(input.scrollHeight,92)+"px";
   }
   function updateButtons() {
-    for (const id of ["tools","resetChat","sendChat","attach","chatModel","guideConnect","guideOtariConnect","guideDisconnect","guideOverride","guideQuickProviderSelect"]) {
+    for (const id of ["tools","resetChat","sendChat","attach","chatModel","guideConnect","guideOtariConnect","guideDisconnect","guideOverride","guideQuickProviderSelect","startOpenRouter","startKey","startOtari","guideBack"]) {
       if ($(id)) $(id).disabled=busy;
     }
     provider.setBusy(busy);
@@ -282,6 +343,15 @@ export function setupGuide($,config,openTools,signInResult) {
   function needsPhotoKey() {return files.size>0 && !config?.vision && !customVisionReady();}
   function updatePrivacy() {
     const custom=picker.value==="custom";
+    const start=choosing();
+    $("guideStart").hidden=!start;
+    $("startOtari").hidden=!OtariConnect.isAvailable();
+    $("guideSettings").hidden=start || returning;
+    picker.hidden=start || returning;
+    $("guideBack").hidden=!!config?.chat || hasProviderReady();
+    // The menu above already names the provider, and a known provider's address needs no typing.
+    $("guideProviderField").hidden=!config?.chat;
+    $("guideBaseField").hidden=!["other","ollama"].includes(provider.providerId());
     if ($("guideQuickProvider")) $("guideQuickProvider").hidden=!!config?.chat;
     if (quickProvider) {
       const pid=provider.providerId();
@@ -735,6 +805,7 @@ export function setupGuide($,config,openTools,signInResult) {
     if (text) globalThis.dispatchEvent?.(new CustomEvent("yourownauto:agent-intent",{detail:{text}}));
     const onlyVin=!!vin && !text && !photos.length;
     let label=models[model];
+    if (!onlyVin && choosing()) return error("Connect an AI model first. Your message stays here.");
     if (!onlyVin) {
       try {
         if (routerToken) {
@@ -848,6 +919,45 @@ export function setupGuide($,config,openTools,signInResult) {
     }
   }
   $("composer").onsubmit=send;
+  let left=false;
+  try {
+    left=!config?.chat && !!sessionStorage.getItem(leftForSignIn);
+    sessionStorage.removeItem(leftForSignIn);
+    const text=sessionStorage.getItem(draft);
+    sessionStorage.removeItem(draft);
+    if (text && !input.value) {input.value=text;resize();}
+  } catch {}
+  // The agent panel of the home page finishes the sign-in itself and then says so (site.js).
+  function pickUpSignIn() {
+    returning=false;
+    working();
+    const setup=savedTabSetup();
+    let photos=false;
+    try {photos=sessionStorage.getItem(photoSignIn)==="custom";sessionStorage.removeItem(photoSignIn);} catch {}
+    if (setup?.kind==="openrouter") {
+      connectedKey=setup.key;
+      if (!photos) {
+        picker.value=lastOpenRouterChoice=freeModel;
+        try {sessionStorage.setItem(preference,freeModel);} catch {}
+      }
+    } else if (setup?.kind==="custom") {
+      provider.loadSetup({baseUrl:setup.baseUrl,model:setup.model,key:setup.key});
+      picker.value="custom";
+    }
+    stage();
+    updateButtons();
+    error(hasProviderReady()?"":"Sign-in was not finished. You can try again.");
+    resize();
+  }
+  if (left && !signInResult) {
+    open();
+    if (savedTabSetup() || document.documentElement?.dataset?.assistantReady) pickUpSignIn();
+    else {
+      returning=true;
+      working("Finishing your sign-in…");
+      globalThis.addEventListener?.("yourownauto:assistant-ready",pickUpSignIn,{once:true});
+    }
+  }
   stage();
   updateButtons();
   if (signInResult && directChat()) {
