@@ -1,10 +1,14 @@
 # YourOwnAuto (Two-Origin Open Agentic Web Architecture)
 
+**[Open the live site → youownauto.vercel.app](https://youownauto.vercel.app)**
+
+The second site, [youownauto-audit.vercel.app](https://youownauto-audit.vercel.app), is the VIN audit agent that the main site calls. It is not the page to start from.
+
 A browser-executed Open Agentic Web site for researching vehicle model years, built for Vercel deployment and the **Cognizant Open Agentic Web Challenge**, with reusable MIT-licensed infrastructure (`packages/agentic-claim-audit/`). Pick a brand, model and year to read public NHTSA and EPA data. YourOwnAuto is a hackathon project: every listing it shows is synthetic sample data from a fictional dealer, not a real car for sale. Buyer check adds an optional sample inventory and a dealer connector.
 
 ## YourOwnAuto Guide
 
-Run `npm run start:buyer` with Node 24 and open [YourOwnAuto Guide](http://127.0.0.1:8080/index.html#car-guide). The bottom bar on Research, All models, Listings, listing and model pages opens the same conversation. The original `buyer.html` link also opens the guide.
+Open the [YourOwnAuto Guide](https://youownauto.vercel.app/index.html#car-guide) on the live site. To run it on your own computer, run `npm run start:buyer` with Node 24 and go to `http://127.0.0.1:8080/index.html#car-guide`. The bottom bar on Research, All models, Listings, listing and model pages opens the same conversation. The original `buyer.html` link also opens the guide.
 
 Start with something like “I’m learning to drive and parking on my street is tight. Which cars would you recommend?” The guide gives a first pick and alternatives, even before you share a budget or country. Each card explains **Why it fits** and a **Trade-off**. A follow-up question after the cards can help narrow the choices. Replies are in English, and exact US catalog matches link to their research pages. Check local prices, availability and equipment separately.
 
