@@ -69,6 +69,9 @@ export class VehicleResearch {
   static CONCURRENCY = 8;
   static MAX_COMPARE = 4;
   static MAX_FAMILY_NAMES = 6;
+  static RETRY_DELAY_MS = 600;
+  /** A failure slower than this is not tried again: the buyer has waited long enough. */
+  static RETRY_WITHIN_MS = 6000;
 
   /** In-memory catalog cache: MAKE → catalog result. */
   static catalogCache = new Map();
@@ -105,12 +108,13 @@ export class VehicleResearch {
       const work = (async () => {
         const resp = await fetchImpl(url, ctl ? { ...init, signal: ctl.signal } : init);
         let data = null;
+        let unreadable = false;
         try {
           data = await resp.json();
         } catch {
-          data = null;
+          unreadable = true;
         }
-        return { ok: resp.ok, status: resp.status, json: async () => data };
+        return { ok: resp.ok, status: resp.status, unreadable, json: async () => data };
       })();
       work.catch(() => {});
       try {
@@ -126,6 +130,8 @@ export class VehicleResearch {
     try {
       const resp = await fetcher(url, init);
       const data = await resp.json();
+      // An HTML error page with HTTP 200 is no answer. JSON null is one: EPA's way to say "nothing listed".
+      if (resp.ok && resp.unreadable) return { ok: false, status: resp.status, data: null, error: "unreadable answer" };
       if (resp.ok) return { ok: true, status: resp.status, data, error: null };
       const emptyResults = data && (Array.isArray(data.results) || Array.isArray(data.Results));
       if (resp.status === 400 && emptyResults) return { ok: true, status: resp.status, data, error: null };
@@ -133,6 +139,16 @@ export class VehicleResearch {
     } catch (err) {
       return { ok: false, status: null, data: null, error: err?.message || String(err) };
     }
+  }
+
+  /** getJson, asked once more after a quick server error: NHTSA answers HTTP 504 to some of a burst of queries. */
+  static async getJsonRetry(url, fetcher, init = {}) {
+    const started = Date.now();
+    const res = await VehicleResearch.getJson(url, fetcher, init);
+    const refused = res.status >= 400 && res.status < 500;
+    if (res.ok || refused || Date.now() - started > VehicleResearch.RETRY_WITHIN_MS) return res;
+    await new Promise((done) => setTimeout(done, VehicleResearch.RETRY_DELAY_MS));
+    return VehicleResearch.getJson(url, fetcher, init);
   }
 
   /** Run fn over items with at most `limit` in flight. */
@@ -467,15 +483,17 @@ export class VehicleResearch {
   // ---------------------------------------------------------------------------
 
   /** Raw NHTSA names (spacing kept, it matters to the API) from the complaint and safety lists. */
+  /** ok is false when a list did not load: a model's other names, and what is filed under them, may then be missing. */
   static async nhtsaNamesForYear(make, year, fetcher) {
     const m = encodeURIComponent(make);
     const [products, safety] = await Promise.all([
-      VehicleResearch.getJson(`${NHTSA}/products/vehicle/models?modelYear=${year}&make=${m}&issueType=c`, fetcher),
-      VehicleResearch.getJson(`${NHTSA}/SafetyRatings/modelyear/${year}/make/${m}?format=json`, fetcher),
+      VehicleResearch.getJsonRetry(`${NHTSA}/products/vehicle/models?modelYear=${year}&make=${m}&issueType=c`, fetcher),
+      VehicleResearch.getJsonRetry(`${NHTSA}/SafetyRatings/modelyear/${year}/make/${m}?format=json`, fetcher),
     ]);
     const complaintNames = Array.from(new Set(asArray(products.data?.results).map((r) => String(r.model || "")).filter(Boolean)));
     const safetyNames = Array.from(new Set(asArray(safety.data?.Results).map((r) => String(r.Model || "")).filter(Boolean)));
-    return { complaintNames, safetyNames };
+    const failed = [products, safety].find((r) => !r.ok);
+    return { complaintNames, safetyNames, ok: !failed, error: failed?.error || null };
   }
 
   /** Merge NHTSA result rows from several family names without duplicates. */
@@ -497,13 +515,17 @@ export class VehicleResearch {
   // Per-source fetchers
   // ---------------------------------------------------------------------------
 
-  static async fetchSafetyVariants(make, safetyModelNames, year, fetcher, onTrace = null, maxVariants = 4) {
+  // These two return null for "nothing listed" and for "no answer"; status.error is set only for the second,
+  // and also when part of the answer is missing.
+
+  static async fetchSafetyVariants(make, safetyModelNames, year, fetcher, onTrace = null, maxVariants = 4, status = {}) {
     if (!safetyModelNames.length) return null;
     const lists = await Promise.all(
       safetyModelNames.map(async (name) => {
         const url = `${NHTSA}/SafetyRatings/modelyear/${year}/make/${encodeURIComponent(make)}/model/${encodeURIComponent(name)}?format=json`;
         onTrace?.("NHTSA SafetyRatings", url, `Querying 5-star ratings for ${year} ${make} ${name}`);
-        const res = await VehicleResearch.getJson(url, fetcher);
+        const res = await VehicleResearch.getJsonRetry(url, fetcher);
+        if (!res.ok) status.error ??= res.error;
         return asArray(res.data?.Results);
       })
     );
@@ -512,7 +534,8 @@ export class VehicleResearch {
     const details = await Promise.all(
       variants.map(async (v) => {
         const url = `${NHTSA}/SafetyRatings/VehicleId/${encodeURIComponent(v.VehicleId)}?format=json`;
-        const res = await VehicleResearch.getJson(url, fetcher);
+        const res = await VehicleResearch.getJsonRetry(url, fetcher);
+        if (!res.ok) status.error ??= res.error;
         const row = res.data?.Results?.[0];
         if (!row) return null;
         return {
@@ -534,17 +557,22 @@ export class VehicleResearch {
     return rated.length ? { variants: rated, modelNames: safetyModelNames } : null;
   }
 
-  static async fetchFuelVariants(make, model, year, siblings, fetcher, onTrace = null, maxVehicles = 8) {
+  static async fetchFuelVariants(make, model, year, siblings, fetcher, onTrace = null, maxVehicles = 8, status = {}) {
+    const ask = async (url) => {
+      const res = await VehicleResearch.getJsonRetry(url, fetcher, { headers: EPA_HEADERS });
+      if (!res.ok) status.error ??= res.error;
+      return res;
+    };
     const makesUrl = `${EPA}/vehicle/menu/make?year=${year}`;
     onTrace?.("FuelEconomy.gov", makesUrl, `Querying EPA MPG for ${year} ${make} ${model}`);
-    const makes = await VehicleResearch.getJson(makesUrl, fetcher, { headers: EPA_HEADERS });
+    const makes = await ask(makesUrl);
     const epaMake = asArray(makes.data?.menuItem)
       .map((m) => String(m.value || ""))
       .find((v) => VehicleResearch.normalizeMake(v) === make) || (makes.ok ? null : make);
     if (!epaMake) return null;
 
     const modelsUrl = `${EPA}/vehicle/menu/model?year=${year}&make=${encodeURIComponent(epaMake)}`;
-    const models = await VehicleResearch.getJson(modelsUrl, fetcher, { headers: EPA_HEADERS });
+    const models = await ask(modelsUrl);
     const epaNames = asArray(models.data?.menuItem).map((m) => String(m.value || "")).filter(Boolean);
     // Shorter names first: "F150 Pickup 2WD" before "F150 2WD FFV BASE PAYLOAD LT".
     let matched = VehicleResearch.assignNames(epaNames, model, siblings, make);
@@ -555,7 +583,7 @@ export class VehicleResearch {
     const optionLists = await Promise.all(
       matched.slice(0, 4).map(async (epaModel) => {
         const url = `${EPA}/vehicle/menu/options?year=${year}&make=${encodeURIComponent(epaMake)}&model=${encodeURIComponent(epaModel)}`;
-        const res = await VehicleResearch.getJson(url, fetcher, { headers: EPA_HEADERS });
+        const res = await ask(url);
         return asArray(res.data?.menuItem).slice(0, 3).map((o) => ({ epaModel, option: String(o.text || ""), id: String(o.value || "") }));
       })
     );
@@ -563,7 +591,7 @@ export class VehicleResearch {
     const vehicles = await Promise.all(
       picks.map(async (pick) => {
         const url = `${EPA}/vehicle/${encodeURIComponent(pick.id)}`;
-        const res = await VehicleResearch.getJson(url, fetcher, { headers: EPA_HEADERS });
+        const res = await ask(url);
         const veh = res.data;
         if (!veh || !veh.id) return null;
         return {
@@ -896,7 +924,7 @@ export class VehicleResearch {
    * Deterministic concern level from model-year telemetry.
    * Counts cover every vehicle of this model year, not one car; complaint volume grows with sales.
    */
-  static assessConcern(recallSummary, complaintSummary) {
+  static assessConcern(recallSummary, complaintSummary, opts = {}) {
     const high = [];
     const moderate = [];
     if (recallSummary) {
@@ -911,7 +939,9 @@ export class VehicleResearch {
         moderate.push(`High complaint volume (${complaintSummary.totalComplaints}); top area: ${complaintSummary.topComponents[0]?.component || "N/A"}.`);
       }
     }
-    const level = high.length ? "HIGH_CONCERN" : moderate.length ? "MODERATE_CONCERN" : "LOW_CONCERN";
+    // Part of a record can raise concern, never rule it out.
+    const complete = Boolean(recallSummary && complaintSummary) && !opts.incomplete;
+    const level = high.length ? "HIGH_CONCERN" : moderate.length ? "MODERATE_CONCERN" : complete ? "LOW_CONCERN" : "UNKNOWN";
     return {
       level,
       flags: [...high, ...moderate],
@@ -973,6 +1003,12 @@ export class VehicleResearch {
     onTrace?.("NHTSA Recalls", urlFor("recalls/recallsByVehicle", model), `Querying recalls for ${year} ${make} ${queryNames.join(" + ")}`);
     onTrace?.("NHTSA Complaints", urlFor("complaints/complaintsByVehicle", model), `Querying owner complaints for ${year} ${make} ${queryNames.join(" + ")}`);
 
+    const safetyStatus = {};
+    const fuelStatus = {};
+    const failed = (status) => (err) => {
+      status.error ??= err?.message || String(err);
+      return null;
+    };
     const [recallRes, complaintRes, safetyRatings, fuelEconomy, dimensions] = await Promise.all([
       Promise.all(queryNames.map((n) => VehicleResearch.recordJson(urlFor("recalls/recallsByVehicle", n), fetcher))),
       Promise.all(queryNames.map((n) => VehicleResearch.recordJson(urlFor("complaints/complaintsByVehicle", n), slowFetcher))),
@@ -981,9 +1017,11 @@ export class VehicleResearch {
         [model.toUpperCase(), ...safetyNames].filter((n, i, arr) => arr.indexOf(n) === i).slice(0, VehicleResearch.MAX_FAMILY_NAMES),
         year,
         fetcher,
-        onTrace
-      ).catch(() => null),
-      VehicleResearch.fetchFuelVariants(make, model, year, siblings, fetcher, onTrace).catch(() => null),
+        onTrace,
+        undefined,
+        safetyStatus
+      ).catch(failed(safetyStatus)),
+      VehicleResearch.fetchFuelVariants(make, model, year, siblings, fetcher, onTrace, undefined, fuelStatus).catch(failed(fuelStatus)),
       VehicleResearch.fetchDimensions(make, model, year, fetcher, onTrace).catch(() => null),
     ]);
 
@@ -1020,16 +1058,28 @@ export class VehicleResearch {
       return { ok: false, reason: `Could not reach NHTSA or EPA for ${year} ${make} ${model} (${err}).`, field: "model" };
     }
 
-    const warnings = [];
-    if (!recallsOk) warnings.push(`Recalls unavailable: ${recallRes[0]?.error}.`);
-    if (!complaintsOk) warnings.push(`Complaints unavailable: ${complaintRes[0]?.error}.`);
-    if (!resolved && vpic.ok) warnings.push(`NHTSA vPIC does not list "${requested}" for ${year} ${make}; results may be incomplete.`);
-
     const recallRows = VehicleResearch.mergeRows(recallRes.map((r) => asArray(r.data?.results)), "NHTSACampaignNumber");
     const complaintRows = VehicleResearch.mergeRows(complaintRes.map((r) => asArray(r.data?.results)), "odiNumber");
     const recallSummary = ClaimDiffEngine.summarizeRecalls(recallRows);
     const complaintSummary = ClaimDiffEngine.aggregateComplaints(complaintRows);
-    const concern = VehicleResearch.assessConcern(recallsOk ? recallSummary : null, complaintsOk ? complaintSummary : null);
+
+    // One model is filed under several names, each its own query. Unless every one answered, the sum is only a
+    // minimum. Pages look for "<source> unavailable" and "<source> incomplete" at the start of a warning.
+    const missingFrom = (responses) => responses.find((r) => !r.ok)?.error || nhtsaNames.error;
+    const recallsMissing = missingFrom(recallRes);
+    const complaintsMissing = missingFrom(complaintRes);
+    const warnings = [];
+    const warn = (name, error, some, minimum = "") => {
+      if (error) warnings.push(some ? `${name} incomplete: ${minimum}part of the answer is missing (${error}).` : `${name} unavailable: ${error}.`);
+    };
+    warn("Recalls", recallsMissing, recallsOk, `at least ${recallSummary.totalRecalls}, `);
+    warn("Complaints", complaintsMissing, complaintsOk, `at least ${complaintSummary.totalComplaints}, `);
+    warn("Crash tests", safetyStatus.error, safetyRatings);
+    warn("Fuel economy", fuelStatus.error, fuelEconomy);
+    if (!resolved && vpic.ok) warnings.push(`NHTSA vPIC does not list "${requested}" for ${year} ${make}; results may be incomplete.`);
+    const concern = VehicleResearch.assessConcern(recallsOk ? recallSummary : null, complaintsOk ? complaintSummary : null, {
+      incomplete: Boolean(recallsMissing || complaintsMissing),
+    });
 
     return {
       ok: true,
@@ -1051,8 +1101,10 @@ export class VehicleResearch {
           ...(fuelEconomy?.variants || []).map((v) => v.sourceUrl),
           ...(dimensions?.variants?.length ? [dimensions.url] : []),
         ],
-        recallsDegraded: !recallsOk,
-        complaintsDegraded: !complaintsOk,
+        recallsDegraded: Boolean(recallsMissing),
+        complaintsDegraded: Boolean(complaintsMissing),
+        safetyDegraded: Boolean(safetyStatus.error),
+        fuelDegraded: Boolean(fuelStatus.error),
       },
     };
   }
@@ -1068,7 +1120,7 @@ export class VehicleResearch {
   static async recordJson(url, fetcher) {
     const hit = VehicleResearch.recordCache.get(url);
     if (hit && Date.now() - hit.at < VehicleResearch.RECORD_TTL_MS) return hit.res;
-    const res = await VehicleResearch.getJson(url, fetcher);
+    const res = await VehicleResearch.getJsonRetry(url, fetcher);
     if (res.ok) {
       VehicleResearch.recordCache.set(url, { at: Date.now(), res });
       while (VehicleResearch.recordCache.size > 40) VehicleResearch.recordCache.delete(VehicleResearch.recordCache.keys().next().value);
@@ -1162,10 +1214,12 @@ export class VehicleResearch {
     const { queryNames } = VehicleResearch.familyQueryNames(make, resolved, vpic.names, nhtsaNames);
     const res = await Promise.all(
       queryNames.map((n) =>
-        VehicleResearch.getJson(`${NHTSA}/complaints/complaintsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(n)}&modelYear=${year}`, slowFetcher)
+        VehicleResearch.getJsonRetry(`${NHTSA}/complaints/complaintsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(n)}&modelYear=${year}`, slowFetcher)
       )
     );
-    if (!res.some((r) => r.ok)) return { ok: false, year, reason: res[0]?.error || "NHTSA unreachable" };
+    // A year with part of its complaints missing would look like a better year.
+    const missing = res.find((r) => !r.ok)?.error || nhtsaNames.error;
+    if (missing) return { ok: false, year, reason: missing };
     const rows = VehicleResearch.mergeRows(res.map((r) => asArray(r.data?.results)), "odiNumber");
     const out = { ok: true, year, total: rows.length, systems: {}, crashes: 0, fires: 0, injuries: 0, deaths: 0 };
     for (const row of rows) {

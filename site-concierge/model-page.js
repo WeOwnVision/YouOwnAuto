@@ -314,10 +314,10 @@ class ModelPage {
       ? unknown()
       : best
         ? h("span", { class: "lp-inline" }, stars(best), num(`${best} / 5`), variants.length > 1 ? " best overall" : " overall")
-        : missing(variants.length ? "Not rated by NHTSA" : "Not crash-tested by NHTSA");
+        : missing(r.provenance?.safetyDegraded ? "Could not load" : variants.length ? "Not rated by NHTSA" : "Not crash-tested by NHTSA");
     const degraded = r?.provenance || {};
     const count = (value, one, isDegraded) =>
-      !r ? unknown() : has(value) && value > 0 ? num(plural(value, one)) : isDegraded ? missing("Could not load") : missing("None on record");
+      !r ? unknown() : has(value) && value > 0 ? num((isDegraded ? "at least " : "") + plural(value, one)) : isDegraded ? missing("Could not load") : missing("None on record");
     const powertrains = r?.specs?.powertrains || [];
     const engines = this.engines();
     const hp = range(powertrains.map((p) => p.horsepower)) || range(engines.map((x) => x.hp));
@@ -762,7 +762,7 @@ class ModelPage {
     const cards = {
       crash: variants.length
         ? { present: true, value: rated ? `${plural(variants.length, "version")} tested` : `${plural(variants.length, "version")}, not rated`, target: "#safety" }
-        : { present: false, value: "Not crash-tested by NHTSA" },
+        : { present: false, value: degraded.safetyDegraded ? "Could not load" : "Not crash-tested by NHTSA" },
       specs: powertrains || dims
         ? { present: true, value: [powertrains ? plural(powertrains, "powertrain") : "", dims ? "dimensions" : ""].filter(Boolean).join(" · "), target: "#specs" }
         : { present: false, value: "No public record" },

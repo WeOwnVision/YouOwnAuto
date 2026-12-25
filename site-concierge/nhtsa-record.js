@@ -14,6 +14,22 @@ export function loadRecords() {
   return loading;
 }
 
+/** True when a report's source gave no answer or only part of one. name: "Recalls", "Complaints" or "Crash tests". */
+export const partial = (report, name) => (report?.warnings || []).some((w) => w.startsWith(`${name} unavailable`) || w.startsWith(`${name} incomplete`));
+
+/**
+ * The count to show for a model year. The live count wins, except where it found nothing or is
+ * incomplete and NHTSA's shipped file has more. value null: not known.
+ */
+export function countOf(report, name, live, kept) {
+  const missing = partial(report, name);
+  if (kept > 0 && (missing ? kept >= (live || 0) : !live)) return { value: kept, saved: true, atLeast: false };
+  return { value: missing && !live ? null : live || 0, saved: false, atLeast: missing && live > 0 };
+}
+
+/** countOf as text: "665", "13+" (at least 13) or "No answer". */
+export const countText = ({ value, atLeast }) => (value === null ? "No answer" : value.toLocaleString("en-US") + (atLeast ? "+" : ""));
+
 /** "8 recalls · 1,116 owner complaints" */
 export function recordText(record) {
   if (!record) return "";

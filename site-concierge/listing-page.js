@@ -23,6 +23,7 @@ import { mpgText } from "./buyer/engines.js";
 import { bodyWorkText, diagramSvg } from "./buyer/damage-diagram.js";
 import { coverPhoto, fetchArticlePhotos, fetchGenerations, findModelArticle, generationForYear, rankGalleryFiles, yearInName } from "./gallery.js";
 import { loadListingData, photoOf, recordOf } from "./listing-card.js";
+import { countOf, partial } from "./nhtsa-record.js";
 import * as RB from "./research-brief.js";
 
 const MAX_PHOTOS = 12;
@@ -45,6 +46,7 @@ const carTitle = (c) => `${c.claimed.year} ${c.claimed.make} ${c.claimed.model}$
 const listingUrl = (c) => "./listing.html?" + new URLSearchParams({ id: c.id });
 const plural = (n, one, many = one + "s") => `${INT.format(n)} ${n === 1 ? one : many}`;
 const has = (v) => v !== null && v !== undefined && v !== "";
+const atLeast = (summary) => (summary.atLeast ? "at least " : "");
 
 /** Tiny DOM builder: h("a", { href, class: "x" }, "text", child). */
 function h(tag, attrs = {}, ...children) {
@@ -91,6 +93,26 @@ function kindOf(text = "") {
   if (/hybrid|\bhev\b/i.test(t)) return "hybrid";
   if (/electric|\bev\b|\bbev\b/i.test(t)) return "electric";
   return "gas";
+}
+
+/**
+ * The seller's drivetrain claim against what EPA lists for the model year.
+ * "Not offered" accuses the seller, so it needs EPA's whole list: its lab test cars are only a selection.
+ */
+export function claimResult(report, { drivetrain, year, model }) {
+  const fuel = report.fuelEconomy;
+  // Model names count too ("CR-V AWD"): not every version behind them is read.
+  const offered = new Set([...(fuel?.variants || []), ...(report.specs?.powertrains || [])].flatMap((v) => driveCodes(v.drive))
+    .concat((fuel?.matchedEpaModels || []).flatMap((name) => driveCodes(name))));
+  const names = [...offered].sort().join(", ");
+  const complete = Boolean(fuel) && report.provenance?.fuelDegraded === false;
+  if (!has(drivetrain)) return { names, tone: "warn", title: "No claim to check", text: "The seller does not state a drivetrain." };
+  if (driveFits(offered, drivetrain)) return { names, tone: "ok", title: "Claim is possible", text: `${drivetrain} was offered for the ${year} ${model}.` };
+  if (complete && offered.size) return { names, tone: "bad", title: "Not offered", text: `EPA lists only ${names}. Ask the seller for proof before you go further.` };
+  return { names, tone: "warn", title: "Cannot compare yet", text: report.provenance?.fuelDegraded
+    ? "EPA's list did not load completely, so this claim is neither confirmed nor ruled out. Try again later."
+    : offered.size ? `EPA's lab tests show only ${names}, but they do not cover every version. Ask the seller for proof.`
+      : year >= new Date().getFullYear() ? "EPA has not published drivetrains for this model year yet." : "No EPA drivetrain record was found for this model year." };
 }
 
 /** AWD and 4WD both put power to all four wheels; EPA often files them together. */
@@ -163,10 +185,12 @@ class ListingPage {
   /** The live record, or the shipped counts until it loads and where it finds nothing they have. */
   nhtsaSummaries() {
     const live = this.report, ship = this.counts;
-    return {
-      recallSummary: live?.recallSummary?.totalRecalls ? live.recallSummary : ship?.recallSummary || live?.recallSummary,
-      complaintSummary: live?.complaintSummary?.totalComplaints ? live.complaintSummary : ship?.complaintSummary || live?.complaintSummary,
+    const pick = (name, key, total) => {
+      if (!live) return ship?.[key];
+      const count = countOf(live, name, live[key]?.[total], ship?.[key]?.[total]);
+      return count.saved ? ship[key] : { ...live[key], [total]: count.value, atLeast: count.atLeast };
     };
+    return { recallSummary: pick("Recalls", "recallSummary", "totalRecalls"), complaintSummary: pick("Complaints", "complaintSummary", "totalComplaints") };
   }
 
   bind() {
@@ -270,14 +294,14 @@ class ListingPage {
     const overall = safety?.overallRating;
     const crash = report && stars(overall)
       ? h("span", { class: "lp-inline" }, stars(overall), ` ${overall} / 5 overall`)
-      : report ? missing(safety ? "Not rated by NHTSA" : "Not crash-tested by NHTSA") : unknown("");
+      : report ? missing(partial(report, "Crash tests") ? "Could not load" : safety ? "Not rated by NHTSA" : "Not crash-tested by NHTSA") : unknown("");
     const { recallSummary, complaintSummary } = this.nhtsaSummaries();
     const recalls = recallSummary && has(recallSummary.totalRecalls)
-      ? plural(recallSummary.totalRecalls, "campaign")
-      : report ? missing("Not on record") : unknown("");
+      ? atLeast(recallSummary) + plural(recallSummary.totalRecalls, "campaign")
+      : report ? missing(partial(report, "Recalls") ? "Could not load" : "Not on record") : unknown("");
     const complaints = complaintSummary && has(complaintSummary.totalComplaints)
-      ? plural(complaintSummary.totalComplaints, "complaint")
-      : report ? missing("Not on record") : unknown("");
+      ? atLeast(complaintSummary) + plural(complaintSummary.totalComplaints, "complaint")
+      : report ? missing(partial(report, "Complaints") ? "Could not load" : "Not on record") : unknown("");
     const [concernText, tone] = CONCERN[report?.concern?.level] || [];
     const concern = concernText ? h("span", { class: `lp-badge is-${tone}` }, concernText) : report ? missing("Not rated") : unknown("");
     const damage = h("span", { class: "lp-inline" }, h("span", { class: `lp-badge is-${c.damageLevel === "none" ? "ok" : c.damageLevel === "minor" ? "warn" : "bad"}` }, LEVEL_LABELS[c.damageLevel]),
@@ -498,22 +522,15 @@ class ListingPage {
   renderClaim() {
     const claimed = this.car.claimed.drivetrain;
     const report = this.report;
-    // EPA fuel-economy rows, or for a model year EPA has not published yet, its tested configurations.
-    const rows = [...(report?.fuelEconomy?.variants || []), ...(report?.specs?.powertrains || [])];
-    const offered = new Set(rows.flatMap((v) => driveCodes(v.drive)));
-    const names = [...offered].sort().join(", ");
-    let result;
-    if (!report) result = { tone: "neutral", title: this.research === "loading" ? "Checking…" : "Could not check", text: this.pending("EPA record") };
-    else if (!has(claimed)) result = { tone: "warn", title: "No claim to check", text: "The seller does not state a drivetrain." };
-    else if (!offered.size) result = { tone: "warn", title: "Cannot compare yet", text: this.car.claimed.year >= new Date().getFullYear() ? "EPA has not published drivetrains for this model year yet." : "No EPA drivetrain record was found for this model year." };
-    else if (driveFits(offered, claimed)) result = { tone: "ok", title: "Claim is possible", text: `${claimed} was offered for the ${this.car.claimed.year} ${this.car.claimed.model}.` };
-    else result = { tone: "bad", title: "Not offered", text: `EPA lists only ${names}. Ask the seller for proof before you go further.` };
+    const result = report ? claimResult(report, this.car.claimed)
+      : { names: "", tone: "neutral", title: this.research === "loading" ? "Checking…" : "Could not check", text: this.pending("EPA record") };
+    const names = result.names;
     const card = (title, value, text, tone = "") => h("div", { class: `lp-card lp-claim-card${tone ? " is-" + tone : ""}` },
       h("p", { class: "lp-card-label" }, title), h("p", { class: "lp-big" }, value), text ? h("p", { class: "lp-card-text" }, text) : null);
     this.$("claim-cards").replaceChildren(
       card("Seller says", has(claimed) ? claimed : missing("Not stated"), has(claimed) ? "The drivetrain in the listing." : ""),
       card("EPA lists", report ? (names || missing("No record")) : missing(this.research === "loading" ? "Loading…" : "Not available"),
-        report ? (names ? `Drivetrains EPA recorded for the ${this.car.claimed.year} model year.` : "") : ""),
+        report ? (!names ? "" : report.fuelEconomy ? `Drivetrains EPA recorded for the ${this.car.claimed.year} model year.` : "Seen in EPA's lab tests, which do not cover every version.") : ""),
       card("Result", result.title, result.text, result.tone)
     );
     this.$("claim-note").replaceChildren(
@@ -591,10 +608,10 @@ class ListingPage {
       : "";
     box.replaceChildren(
       h("div", { class: "lp-card" }, h("p", { class: "lp-card-label" }, "Recalls"),
-        recalls && has(recalls.totalRecalls) ? h("p", { class: "lp-big" }, INT.format(recalls.totalRecalls)) : h("p", { class: "lp-big is-missing" }, "Not on record"),
+        recalls && has(recalls.totalRecalls) ? h("p", { class: "lp-big" }, INT.format(recalls.totalRecalls) + (recalls.atLeast ? "+" : "")) : h("p", { class: "lp-big is-missing" }, partial(this.report, "Recalls") ? "Could not load" : "Not on record"),
         h("p", { class: "lp-card-text" }, recallText)),
       h("div", { class: "lp-card" }, h("p", { class: "lp-card-label" }, "Owner complaints"),
-        complaints && has(complaints.totalComplaints) ? h("p", { class: "lp-big" }, INT.format(complaints.totalComplaints)) : h("p", { class: "lp-big is-missing" }, "Not on record"),
+        complaints && has(complaints.totalComplaints) ? h("p", { class: "lp-big" }, INT.format(complaints.totalComplaints) + (complaints.atLeast ? "+" : "")) : h("p", { class: "lp-big is-missing" }, partial(this.report, "Complaints") ? "Could not load" : "Not on record"),
         h("p", { class: "lp-card-text" }, complaintText || "Complaints filed with NHTSA for the model year.")),
       h("div", { class: `lp-card lp-concern${tone ? " is-" + tone : ""}` }, h("p", { class: "lp-card-label" }, "Overall concern"),
         concernText ? h("p", { class: "lp-big" }, concernText) : h("p", { class: "lp-big is-missing" }, this.report ? "Not rated" : this.research === "loading" ? "Loading…" : "Could not load"),

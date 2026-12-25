@@ -5,7 +5,7 @@
 import { BRANDS } from "../data/brands.js";
 import { CATALOG } from "../data/catalog.js";
 import { VehicleResearch } from "../lib/vehicle-research.js";
-import { loadRecords } from "../nhtsa-record.js";
+import { loadRecords, partial } from "../nhtsa-record.js";
 import { catalogLink } from "./advisor.js";
 
 const MAX=4;
@@ -148,10 +148,10 @@ const span=values=>{
   return list.length?{min:Math.min(...list),max:Math.max(...list)}:null;
 };
 
-// A source that did not answer counts as 0 in the report; its warning says so. 0 and unknown differ.
+// A source that did not answer counts as 0 in the report, one that answered in part as too few;
+// its warning says so. Neither is the count.
 const counts=(r,recalls,complaints)=>{
-  const down=name=>(r.warnings || []).some(w=>w.startsWith(name+" unavailable"));
-  return {recalls:down("Recalls")?null:recalls,complaints:down("Complaints")?null:complaints};
+  return {recalls:partial(r,"Recalls")?null:recalls,complaints:partial(r,"Complaints")?null:complaints};
 };
 const tidy=text=>String(text || "").replace(/\s+/g," ").trim();
 
