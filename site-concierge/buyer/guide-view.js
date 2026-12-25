@@ -51,12 +51,20 @@ export const guideView=`
         <div id="numberBox" hidden><input type="text" id="guideVin" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="17-character VIN" aria-label="VIN number"><button type="button" id="saveVin" class="btn-secondary btn-small">Attach</button></div>
         <div class="attach-footer"><small>JPG, PNG or WebP · 10 MB each</small><button type="button" id="demoPair">Try sample photos</button></div>
       </section>
+      <section id="guideStart" aria-labelledby="guideStartTitle" hidden>
+        <strong id="guideStartTitle">Connect an AI model to start chatting</strong>
+        <button type="button" id="startOpenRouter" class="btn-primary"><b>I don’t have an API key</b><span>Sign in with OpenRouter, free</span></button>
+        <button type="button" id="startKey" class="btn-secondary"><b>I have an API key</b><span>OpenAI, Claude, Gemini and others</span></button>
+        <button type="button" id="startOtari" class="guide-link" hidden>Sign in with Otari (Mozilla.ai) instead</button>
+        <small>You sign in on OpenRouter’s page and come back to this chat. OpenRouter then receives your messages.</small>
+      </section>
       <details id="guideSettings" open>
         <summary id="guideSettingsSummary">
           <span id="guideSettingsLabel">AI settings</span>
           <span class="guide-chevron" aria-hidden="true">${icon('<path d="m6 9 6 6 6-6"/>')}</span>
         </summary>
         <div class="guide-settings-body">
+          <button type="button" id="guideBack" class="guide-link" hidden>← I don’t have an API key</button>
           <label id="guideQuickProvider" hidden>AI provider
             <select id="guideQuickProviderSelect" aria-label="AI provider"></select>
           </label>
@@ -64,10 +72,10 @@ export const guideView=`
             <input id="guideRouterModel" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="mistralai/mistral-small-3.2" maxlength="120">
           </label>
           <section id="guideProvider" aria-label="Your API settings" hidden>
-            <label>Provider
+            <label id="guideProviderField">Provider
               <select id="guideProviderSelect"></select>
             </label>
-            <label>Base URL
+            <label id="guideBaseField">Base URL
               <input id="guideBaseUrl" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="guideProviderHelp" placeholder="https://api.openai.com/v1">
             </label>
             <label>API key
@@ -96,7 +104,7 @@ export const guideView=`
     </div>
     <form id="composer">
       <button type="button" id="attach" class="icon-button" title="Attach a VIN or AWD badge" aria-label="Attach a VIN or AWD badge" aria-controls="attachBox" aria-expanded="false">${clip}</button>
-      <textarea id="chatInput" rows="1" maxlength="1600" aria-label="Message YourOwnAuto" aria-controls="chatBody" placeholder="Connect your provider to chat with agent…"></textarea>
+      <textarea id="chatInput" rows="1" maxlength="1600" aria-label="Message YourOwnAuto" aria-controls="chatBody" placeholder="Connect a model to chat…"></textarea>
       <button type="submit" id="sendChat" aria-label="Send message">${up}</button>
     </form>
   </section>`;

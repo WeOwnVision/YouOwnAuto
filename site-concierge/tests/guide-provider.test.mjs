@@ -224,7 +224,7 @@ test("Connect is available only for standalone chat with OpenRouter sign-in supp
   let $=mount();
   assert.equal($("chatModel").value,"custom");
   assert.equal($("guideProviderSelect").value,"otari");
-  assert.equal($("chatInput").placeholder,"Connect your provider to chat with agent…");
+  assert.equal($("chatInput").placeholder,"Connect a model to chat…");
   selectChat($,defaultModel);
   assert.equal($("guideConnect").hidden,true);
   assert.equal($("guideAuth").hidden,false);
@@ -1231,4 +1231,125 @@ test("Otari Connect targets api.otari.ai / eu.api.otari.ai instead of bare otari
   chooseProvider($,"otari_eu");
   await $("guideOtariConnect").onclick();
   assert.ok(assigned.startsWith("https://eu.api.otari.ai/api/v1/oauth/apps/authorize"));
+});
+
+test("without a provider the Guide shows two choices, and no key means straight to OpenRouter",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  const connect=t.mock.method(OpenRouterConnect,"connect",async()=>{});
+  const $=mount();
+  assert.equal($("guideStart").hidden,false);
+  assert.equal($("guideSettings").hidden,true,"no form before a choice");
+  assert.equal($("chatModel").hidden,true);
+  $("chatInput").value="A small car for two kids";
+  await $("startOpenRouter").onclick();
+  assert.equal(connect.mock.callCount(),1,"one click opens the sign-in");
+  assert.equal(saved.get("carproof.guide.v1.draft"),"A small car for two kids");
+
+  const later=mount({status:"connected"});
+  assert.equal(later("chatInput").value,"A small car for two kids","the message is still there after the sign-in");
+  assert.equal(saved.has("carproof.guide.v1.draft"),false);
+});
+
+test("a VIN in an unsent message is not kept for the sign-in",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  t.mock.method(OpenRouterConnect,"connect",async()=>{});
+  const $=mount();
+  $("chatInput").value="Is 5N1AT2MV8KC000001 all-wheel drive?";
+  await $("startOpenRouter").onclick();
+  assert.equal(saved.has("carproof.guide.v1.draft"),false);
+});
+
+test("choosing \"I have an API key\" opens one short form, and back returns to the choices",t=>{
+  const {mount}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  const $=mount();
+  $("startKey").onclick();
+  assert.equal($("guideStart").hidden,true);
+  assert.equal($("guideSettings").hidden,false);
+  assert.equal($("guideSettings").open,true);
+  assert.equal($("guideProvider").hidden,false);
+  assert.equal($("guideProviderField").hidden,true,"one provider menu, not two");
+  assert.equal($("guideBaseField").hidden,true,"a known provider needs no address");
+  $("guideQuickProviderSelect").value="other";
+  $("guideQuickProviderSelect").onchange();
+  assert.equal($("guideBaseField").hidden,false);
+  $("guideBack").onclick();
+  assert.equal($("guideStart").hidden,false);
+  $("startKey").onclick();
+  $("guideCustomKey").value="sk-ant-test-only";
+  $("guideCustomKey").oninput();
+  assert.equal($("guideQuickProviderSelect").value,"anthropic");
+  assert.equal($("guideBack").hidden,true);
+  assert.equal($("guideStart").hidden,true);
+});
+
+test("a message sent before connecting stays in the box and calls nobody",async t=>{
+  const {mount}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  const api=t.mock.method(globalThis,"fetch",async()=>{throw Error("must not be called");});
+  const $=mount();
+  await sendMessage($,"Which car should I buy?");
+  assert.equal(api.mock.callCount(),0);
+  assert.equal($("chatInput").value,"Which car should I buy?");
+  assert.match($("guideError").textContent,/connect/i);
+  assert.equal($("guideStart").hidden,false);
+});
+
+test("where OpenRouter sign-in cannot run, the first choice explains how to get a free key",async t=>{
+  const {mount}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>false);
+  const connect=t.mock.method(OpenRouterConnect,"connect",async()=>{});
+  const $=mount();
+  await $("startOpenRouter").onclick();
+  assert.equal(connect.mock.callCount(),0);
+  assert.equal($("guideAuth").hidden,false);
+  assert.match($("guideError").textContent,/openrouter\.ai\/settings\/keys/);
+});
+
+test("on the home page the Guide picks up the key that the agent panel received",async t=>{
+  const {mount,saved}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  const events=new EventTarget();
+  for (const name of ["addEventListener","dispatchEvent"]) {
+    const old=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value:events[name].bind(events),configurable:true,writable:true});
+    t.after(()=>old?Object.defineProperty(globalThis,name,old):delete globalThis[name]);
+  }
+  saved.set("carproof.guide.v1.signIn","1");
+  saved.set("carproof.guide.v1.model","custom");
+  const $=mount(null);
+  assert.equal($("guideStart").hidden,true,"no choices while the sign-in finishes");
+  assert.match($("workingText").textContent,/sign-in/i);
+  OpenRouterConnect.saveKey(connectedToken);
+  events.dispatchEvent(new Event("yourownauto:assistant-ready"));
+  assert.equal($("working").hidden,true);
+  assert.equal($("chatModel").value,OpenRouterConnect.MODEL);
+  assert.equal($("guideConnection").hidden,false);
+  assert.equal($("guideStart").hidden,true);
+  assert.equal(saved.has("carproof.guide.v1.signIn"),false);
+
+});
+
+test("a sign-in that was given up on the home page brings the choices back",t=>{
+  const {mount,saved}=setupUi(t,null);
+  t.mock.method(OpenRouterConnect,"isAvailable",()=>true);
+  const events=new EventTarget();
+  const old=Object.getOwnPropertyDescriptor(globalThis,"addEventListener");
+  Object.defineProperty(globalThis,"addEventListener",{value:events.addEventListener.bind(events),configurable:true,writable:true});
+  t.after(()=>old?Object.defineProperty(globalThis,"addEventListener",old):delete globalThis.addEventListener);
+  saved.set("carproof.guide.v1.signIn","1");
+  const $=mount(null);
+  events.dispatchEvent(new Event("yourownauto:assistant-ready"));
+  assert.equal($("guideStart").hidden,false);
+  assert.match($("guideError").textContent,/not finished/);
+});
+
+test("hosted chat shows no connection choices",t=>{
+  const {mount}=setupUi(t);
+  const $=mount();
+  assert.equal($("guideStart").hidden,true);
+  assert.equal($("guideSettings").hidden,false);
+  assert.equal($("chatModel").hidden,false);
 });

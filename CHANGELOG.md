@@ -5,6 +5,13 @@ Add a line under **Unreleased** with your handle when you change something other
 
 ## Unreleased
 
+### Changed (connecting the Guide)
+- **Without a provider the chat shows two choices instead of the whole form** (`buyer/guide-view.js`, `buyer/guide.js`, `buyer/guide.css`). "I don't have an API key" opens OpenRouter's sign-in at once. "I have an API key" opens a short form: one provider menu instead of two, and the address only for "Other" and Ollama. Signing in with Otari is a link below. — @hasbitas
+- **The unsent message is still there after the sign-in**, unless it holds a VIN, which is not stored. — @hasbitas
+
+### Fixed (sign-in from the home page)
+- **The Guide now notices a sign-in on the home page** (`site.js`, `buyer/guide.js`). The agent panel there finishes the sign-in, and the Guide could miss the new key until a reload. The chat opens again and says so when the sign-in was not finished. — @hasbitas
+
 ### Fixed (part of an answer is no longer shown as the whole)
 - **NHTSA counts are complete or say that they are not** (`vehicle-research.js`, `nhtsa-record.js`, `script.js`, `listing-page.js`, `model-page.js`, `buyer/model-records.js`). One model is filed under several names; when NHTSA answered only some of those queries (HTTP 504), the sum of the rest was shown as the total: 13 complaints for a 2020 RAV4 instead of 665. Now a quick failure is asked once more; if a part is still missing, the shipped NHTSA count is shown, or "13+", or "No answer". Reports carry "Recalls incomplete" and "Complaints incomplete" warnings, the concern level is `UNKNOWN` instead of low, and such a report is read again after 10 minutes. — @hasbitas
 - **"Not offered" needs EPA's whole list** (`claimResult` in `listing-page.js`). While fueleconomy.gov was down, the claim check used only EPA's lab test cars and told buyers that the 2018 CR-V had no AWD. It now says "Cannot compare yet". Crash ratings that did not load say so instead of "Not rated". — @hasbitas
