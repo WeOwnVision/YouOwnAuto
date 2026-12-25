@@ -176,8 +176,9 @@ export class NhtsaAuditor {
     const claimDiff = ClaimDiffEngine.diffVehicleClaims(
       claimed,
       decoded,
-      research.ok && !research.provenance.recallsDegraded ? recallSummary : null,
-      research.ok && !research.provenance.complaintsDegraded ? complaintSummary : null
+      // What a partial answer did find still counts; finding nothing in it does not.
+      research.ok && (!research.provenance.recallsDegraded || recallSummary.totalRecalls) ? recallSummary : null,
+      research.ok && (!research.provenance.complaintsDegraded || complaintSummary.totalComplaints) ? complaintSummary : null
     );
 
     return {
@@ -198,6 +199,8 @@ export class NhtsaAuditor {
         sources: [vpicUrl, ...(research.ok ? research.provenance.sources : [])],
         recallsDegraded: research.ok ? research.provenance.recallsDegraded : true,
         complaintsDegraded: research.ok ? research.provenance.complaintsDegraded : true,
+        safetyDegraded: research.ok ? research.provenance.safetyDegraded : true,
+        fuelDegraded: research.ok ? research.provenance.fuelDegraded : true,
       },
     };
   }

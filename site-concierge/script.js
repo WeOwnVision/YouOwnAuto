@@ -6,7 +6,7 @@ import { NhtsaAuditor } from "./lib/nhtsa-auditor.js";
 import { ORIGINS } from "./lib/origins.config.js";
 import { OfflineStore } from "./lib/store.js";
 import { VehicleResearch } from "./lib/vehicle-research.js";
-import { loadRecords } from "./nhtsa-record.js";
+import { countOf, countText, loadRecords, partial } from "./nhtsa-record.js";
 import { yearGap, yearPhoto } from "./year-photos.js";
 import { VinScanner } from "./lib/vin-scanner.js";
 
@@ -395,8 +395,9 @@ export class CarProofResearchPage {
   async researchModel(params = {}, updateUi = false) {
     const key = reportKey(params);
     const cached = this.reportCache.get(key);
-    // A report that got no mpg from EPA is asked again sooner: EPA is the main source, the estimate only its reserve.
-    const ttl = cached && !cached.fuelEconomy ? Math.min(REPORT_TTL_MS, NO_EPA_TTL_MS) : REPORT_TTL_MS;
+    // A report with no mpg from EPA, or with part of an answer missing, is asked again sooner.
+    const p = cached?.provenance || {};
+    const ttl = cached && (!cached.fuelEconomy || p.recallsDegraded || p.complaintsDegraded || p.safetyDegraded || p.fuelDegraded) ? Math.min(REPORT_TTL_MS, NO_EPA_TTL_MS) : REPORT_TTL_MS;
     const fresh = cached && Date.now() - Date.parse(cached.provenance?.researchedAt || 0) < ttl;
     let report;
     if (fresh && !params.refresh) {
@@ -451,6 +452,7 @@ export class CarProofResearchPage {
       if (estimate) row.combinedMpgEstimate = estimate;
     }
     if (updateUi) {
+      await this.loadCounts();
       this.latestComparison = result;
       this.setCompareFeedback(result.ok ? "" : result.reason);
       this.renderCompare();
@@ -1161,9 +1163,8 @@ export class CarProofResearchPage {
   /** The four facts of one model year, from a model report or a VIN audit. */
   carFacts(r, vehicle) {
     const saved = this.counts?.({ claimed: vehicle });
-    const down = (name) => (r.warnings || []).some((w) => w.startsWith(`${name} unavailable`));
-    // The live search misses some names (a C-Class recall filed under C300): then the saved count.
-    const count = (live, kept, name) => (live || kept ? FORMAT_INT.format(live || kept) : down(name) ? "No answer" : "0");
+    // The live search misses some names (a C-Class recall filed under C300) or answers in part: then the saved count.
+    const count = (live, kept, name) => countText(countOf(r, name, live, kept));
     const range = (values) => {
       const list = values.map(Number).filter((n) => n > 0);
       return list.length ? (Math.min(...list) === Math.max(...list) ? String(list[0]) : `${Math.min(...list)}–${Math.max(...list)}`) : "";
@@ -1172,11 +1173,11 @@ export class CarProofResearchPage {
     const stars = Math.max(0, ...tests.map((v) => Number(v.overallRating)).filter(Number.isFinite));
     const fuel = r.fuelEconomy?.variants || (r.fuelEconomy ? [r.fuelEconomy] : []);
     const estimate = r.fuelEstimate && range([r.fuelEstimate.min, r.fuelEstimate.max]);
-    const recalls = r.recallSummary, urgent = (recalls.parkItCount || 0) + (recalls.parkOutsideCount || 0) || (recalls.totalRecalls ? 0 : saved?.urgent || 0);
+    const recalls = r.recallSummary, urgent = (recalls.parkItCount || 0) + (recalls.parkOutsideCount || 0) || (countOf(r, "Recalls", recalls.totalRecalls, saved?.recalls).saved ? saved?.urgent || 0 : 0);
     return [
       ["Recalls", count(recalls.totalRecalls, saved?.recalls, "Recalls"), urgent ? `${urgent} say do not drive or park outside` : "", urgent > 0],
       ["Owner complaints", count(r.complaintSummary.totalComplaints, saved?.complaints, "Complaints"), ""],
-      ["Crash tests", stars ? `${stars} of 5` : "Not rated", stars ? "stars, best version" : ""],
+      ["Crash tests", stars ? `${stars} of 5` : partial(r, "Crash tests") ? "No answer" : "Not rated", stars ? "stars, best version" : ""],
       ["Fuel economy", range(fuel.map((v) => v.combinedMpg)) || estimate || "No figure", range(fuel.map((v) => v.combinedMpg)) ? "mpg combined" : estimate ? "mpg, estimate from EPA lab tests" : ""],
     ];
   }
@@ -1217,7 +1218,7 @@ export class CarProofResearchPage {
       box.append(this.node("dt", "", label), dd);
       facts.append(box);
     }
-    const top = r.complaintSummary.topComponents?.[0]?.component;
+    const top = !partial(r, "Complaints") && r.complaintSummary.topComponents?.[0]?.component;
     info.append(
       facts,
       this.node("p", "muted", `${top ? `Most complaints are about: ${sentence(top)}. ` : ""}Counts cover every US ${this.vehicleLabel(v)}, not one car, and popular models collect more.${r.fromCache ? ` Read ${new Date(r.provenance.researchedAt).toLocaleDateString("en-US")}.` : ""}`),
@@ -1297,12 +1298,17 @@ export class CarProofResearchPage {
       return;
     }
     const range = (r, fmt = (x) => x) => (r ? (r.min === r.max ? fmt(r.min) : `${fmt(r.min)}–${fmt(r.max)}`) : "–");
+    const saved = (r) => this.counts?.({ claimed: r.vehicle });
+    const recalls = (r) => countOf(r, "Recalls", r.totalRecalls, saved(r)?.recalls);
+    const complaints = (r) => countOf(r, "Complaints", r.totalComplaints, saved(r)?.complaints);
+    // Crashes and fires come from the complaints, so from the same source as their count.
+    const reported = (r) => (complaints(r).saved ? saved(r) : complaints(r).value === null ? null : r);
     const rows = [
-      ["Recalls", (r) => FORMAT_INT.format(r.totalRecalls) + (r.parkItRecalls ? ` (${r.parkItRecalls} do not drive)` : "")],
-      ["Owner complaints", (r) => FORMAT_INT.format(r.totalComplaints)],
-      ["Most complaints", (r) => (r.topComplaintArea ? sentence(r.topComplaintArea).replace(/^./, (c) => c.toUpperCase()) : "–")],
-      ["Crashes / fires reported", (r) => `${r.crashes} / ${r.fires}`],
-      ["Crash tests", (r) => (r.bestOverallSafety ? `${r.bestOverallSafety} of 5 stars` : "Not rated")],
+      ["Recalls", (r) => countText(recalls(r)) + (r.parkItRecalls ? ` (${r.parkItRecalls} do not drive)` : "")],
+      ["Owner complaints", (r) => countText(complaints(r))],
+      ["Most complaints", (r) => (r.topComplaintArea && !partial(r, "Complaints") ? sentence(r.topComplaintArea).replace(/^./, (c) => c.toUpperCase()) : "–")],
+      ["Crashes / fires reported", (r) => (reported(r) ? `${reported(r).crashes} / ${reported(r).fires}` : "–")],
+      ["Crash tests", (r) => (r.bestOverallSafety ? `${r.bestOverallSafety} of 5 stars` : partial(r, "Crash tests") ? "No answer" : "Not rated")],
       ["Combined mpg", (r) => (r.combinedMpgEstimate ? `${range(r.combinedMpgEstimate)} est.` : range(r.combinedMpg))],
       ["Fuel cost a year", (r) => range(r.annualFuelCostUsd, (x) => FORMAT_CURRENCY.format(x))],
     ].filter(([, value]) => res.rows.some((r) => r.ok && value(r) !== "–"));

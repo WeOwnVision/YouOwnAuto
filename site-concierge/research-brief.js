@@ -233,7 +233,7 @@ function coverage(report, records, recallCount, complaintCount) {
   return [
     { key: "recalls", label: "Recalls", present: recallCount > 0, value: recallCount ? n(recallCount) : degraded.recallsDegraded ? "unavailable" : "none", target: recallCount ? evidenceHash({ tab: "recalls" }) : null },
     { key: "complaints", label: "Complaints", present: complaintCount > 0, value: complaintCount ? n(complaintCount) : degraded.complaintsDegraded ? "unavailable" : "none", target: complaintCount ? evidenceHash({ tab: "complaints" }) : null },
-    { key: "crash", label: "Crash tests", present: crash > 0, value: crash ? `${crash} rated` : "not tested", target: crash ? "#profile" : null },
+    { key: "crash", label: "Crash tests", present: crash > 0, value: crash ? `${crash} rated` : degraded.safetyDegraded ? "unavailable" : "not tested", target: crash ? "#profile" : null },
     { key: "fuel", label: "Fuel economy", present: fuel > 0, value: fuel ? "EPA" : "no EPA record", target: fuel ? "#profile" : null },
     { key: "specs", label: "Specs", present: Boolean(specs), value: specs ? "yes" : "none", target: specs ? "#profile" : null },
   ];
