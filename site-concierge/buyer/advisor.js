@@ -343,8 +343,22 @@ export function guideMessages({history=[],message,memory,context,evidence,catalo
   ];
 }
 
+// Nemotron sometimes repeats its whole JSON answer inside "message", after the sentence.
+// The repeated answer is the complete one. A damaged copy is cut off, so no JSON is shown.
+function unwrapGuide(raw,token) {
+  const text=typeof raw?.message==="string"?raw.message:"";
+  const start=text.search(/(?:```(?:json)?\s*)?\{\s*"message"\s*:/);
+  if (start<0) return raw;
+  const message=text.slice(0,start).trim();
+  try {
+    const inner=parseModelJson(text.slice(start),token);
+    if (typeof inner?.message==="string") return {...raw,...inner,message:inner.message.trim() || message};
+  } catch {}
+  return {...raw,message};
+}
+
 export function parseGuide(content,previous={},token="") {
-  const raw=parseModelJson(content,token);
+  const raw=unwrapGuide(parseModelJson(content,token),token);
   const message=clean(raw?.message,1100);
   if (!message) throw Error("Empty guide response.");
   const cars=[];

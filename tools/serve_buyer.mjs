@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { SiteServer } from "./serve_site.mjs";
 import { gallery } from "../site-concierge/buyer/demo.js";
 import { defaultModel, models } from "../site-concierge/buyer/policy.js";
+import { backupLabel } from "../site-concierge/buyer/model-response.js";
 import { guideMessages,guideModel,guideTokenLimit,parseGuide } from "../site-concierge/buyer/advisor.js";
 
 export async function startBuyerDemo({decide,readPhoto,advise,onClose}={}) {
@@ -52,7 +53,13 @@ export async function startBuyerDemo({decide,readPhoto,advise,onClose}={}) {
         if (busy.has(model)) return json(res,429,{error:"This model is busy. Please try again shortly."});
         busy.add(model);
         try {
-          if (chat) return json(res,200,parseGuide(await advise(messages,model,guideTokenLimit(model)),data));
+          if (chat) {
+            // The host reports the model that answered, so a free backup is not shown as Gemma.
+            let answered;
+            const reply=parseGuide(await advise(messages,model,guideTokenLimit(model),id=>{answered=id;}),data);
+            const answeredBy=backupLabel(model,answered);
+            return json(res,200,answeredBy?{...reply,answeredBy}:reply);
+          }
           return json(res,200,photo?await readPhoto(image):await decide(model,state));
         } finally { busy.delete(model); }
       } catch (e) {

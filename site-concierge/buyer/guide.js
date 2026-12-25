@@ -320,7 +320,7 @@ export function setupGuide($,config,openTools,signInResult) {
       privacy.textContent=files.size
         ?"Qwen reads photos, including visible VINs. "+(label || "Your model")+" gets the check summary via OpenRouter. Lookups need approval."
         :"OpenRouter shares recent chat with "+(label || "your chosen model")+". VIN lookups require approval.";
-      if ((otherRouter()?label:picker.value)===freeModel && directChat()) privacy.textContent+=" If Gemma is busy, it goes to NVIDIA’s free Nemotron, and NVIDIA logs it to improve its products.";
+      if ((otherRouter()?label:picker.value)===freeModel) privacy.textContent+=" If Gemma is busy, it goes to NVIDIA’s free Nemotron, and NVIDIA logs it to improve its products.";
       if (otherRouter() && label && !label.endsWith(":free")) privacy.textContent+=" Paid model: needs OpenRouter credits.";
       if (summaryLabel) {
         summaryLabel.textContent=(config?.chat && !otherRouter()?"Hosted":connected?"OpenRouter (connected)":"OpenRouter")+" · "+(label || "choose model");

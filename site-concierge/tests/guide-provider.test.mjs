@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askGuide, guideMessages, guideModel, validateProvider } from "../buyer/advisor.js";
+import { askGuide, guideMessages, guideModel, parseGuide, validateProvider } from "../buyer/advisor.js";
 import { backupModels, defaultModel, freeModel, models } from "../buyer/policy.js";
 import { finishGuideSignIn, setupGuide } from "../buyer/guide.js";
 import { decideWithKey } from "../buyer/agent.js";
@@ -447,6 +447,19 @@ test("the chat names the backup that answered and says when every free model is 
   assert.ok(!$("guideError").textContent.includes(connectedToken));
   selectChat($,defaultModel);
   assert.doesNotMatch($("privacy").textContent,/NVIDIA/);
+});
+
+test("an answer repeated as JSON inside the message is read once and never shown as JSON",()=>{
+  const inner={message:"How many seats do you need?",cars:[],memory:"Wants AWD.",preferences:{requireAwd:true}};
+  for (const copy of [JSON.stringify(inner),"```json\n"+JSON.stringify(inner)+"\n```"]) {
+    const reply=parseGuide(JSON.stringify({message:"How many seats do you need?\n\n"+copy,cars:[]}));
+    assert.equal(reply.message,inner.message);
+    assert.equal(reply.memory,inner.memory);
+    assert.equal(reply.preferences.requireAwd,true);
+  }
+  assert.equal(parseGuide(JSON.stringify({message:'How many seats? {"message":"How many',cars:[]})).message,"How many seats?");
+  assert.throws(()=>parseGuide(JSON.stringify({message:'{"message":"cut'})),/Empty guide response/);
+  assert.equal(parseGuide(JSON.stringify({message:"Use {curly} words."})).message,"Use {curly} words.");
 });
 
 test("Seller tools block foreign keys before decision and vision requests",async t=>{

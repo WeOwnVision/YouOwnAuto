@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { splitVin, guideMessages, parseGuide, catalogLink, historyText, askGuide, wantsCars, conversationReply, guidePlan, shoppingNeeds } from "../buyer/advisor.js";
 import { startBuyerDemo } from "../../tools/serve_buyer.mjs";
+import { OpenRouterConnect } from "../runtime/openrouter-connect.js";
 import { SiteServer } from "../../tools/serve_site.mjs";
 import { Server } from "node:http";
 import { chatEvidence } from "../buyer/presentation.js";
@@ -443,8 +444,9 @@ test("the hosted route accepts planner metadata and repairs a shortlist without 
     queueMicrotask(()=>this.emit("listening"));
     return this;
   });
-  const stop=await startBuyerDemo({advise:async (messages,model,maxTokens)=>{
+  const stop=await startBuyerDemo({advise:async (messages,model,maxTokens,answered)=>{
     hosted.push({messages,model,maxTokens});
+    answered(OpenRouterConnect.BACKUP_MODELS[0]);
     return JSON.stringify(hosted.length===1?{message:"Where are you shopping?"}:{message:reply.message,cars:reply.cars});
   }});
   t.after(stop);
@@ -485,6 +487,11 @@ test("the hosted route accepts planner metadata and repairs a shortlist without 
   assert.deepEqual(prompt,guideMessages(input));
   assert.match(JSON.parse(prompt.at(-1).content).referenceListings[0],/Fiat Egea .*565k–985k TL/);
   assert.doesNotMatch(JSON.stringify(prompt),/forged price/);
+
+  // Only a backup of the free model is named; a chosen model keeps its own name.
+  assert.equal("answeredBy" in result,false);
+  const free=await askGuide({model:OpenRouterConnect.MODEL,message:"Just recommend."},{chat:true});
+  assert.equal(free.answeredBy,"Nemotron 3.5 Super VL (free)");
 });
 
 test("model switching sends the same chat history through each path and rejects unknown ids",async t=>{
