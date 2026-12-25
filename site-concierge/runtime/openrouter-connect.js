@@ -35,6 +35,16 @@ export class OpenRouterConnect {
   static MODEL = "google/gemma-4-31b-it:free";
 
   /**
+   * Free models that answer when MODEL is rate-limited or down, in this order. Both make
+   * tool calls. OpenRouter switches by itself when a request lists them as `models`.
+   * NVIDIA logs what these free models get, to improve its products, so the page says so.
+   */
+  static BACKUP_MODELS = Object.freeze([
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+  ]);
+
+  /**
    * Every OpenRouter API key starts with this.
    */
   static KEY_PREFIX = "sk-or-";
@@ -86,6 +96,22 @@ export class OpenRouterConnect {
   static isAvailable() {
     const secure = Boolean(globalThis.isSecureContext && globalThis.crypto?.subtle);
     return secure && globalThis.top === globalThis.self;
+  }
+
+  /**
+   * Build the request fields that let the backup models answer.
+   *
+   * Only OpenRouter knows the `models` field, and only the free default model has backups:
+   * a model the visitor chose is never replaced.
+   *
+   * :param model: The requested model.
+   * :param router: The base URL the request goes to.
+   * :return: An object with `models`, or an empty one.
+   */
+  static fallbackFields(model, router) {
+    if (model !== OpenRouterConnect.MODEL) return {};
+    if (String(router || "").replace(/\/$/, "") !== OpenRouterConnect.ROUTER) return {};
+    return { models: [...OpenRouterConnect.BACKUP_MODELS] };
   }
 
   /**
@@ -213,7 +239,7 @@ export class OpenRouterConnect {
       status: "connected",
       message: "Connected to OpenRouter. Your new key is saved in this browser for this site. "
         + `It uses the free model ${OpenRouterConnect.MODEL}, which allows a limited number of `
-        + "requests a day. To see or revoke the key, use Manage this key on OpenRouter in "
+        + "requests a day. When it is busy, a free NVIDIA Nemotron model answers instead, and NVIDIA logs those messages. To see or revoke the key, use Manage this key on OpenRouter in "
         + "⚙ AI model settings.",
     };
   }

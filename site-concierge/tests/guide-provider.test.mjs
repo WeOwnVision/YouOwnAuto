@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { askGuide, guideMessages, guideModel, validateProvider } from "../buyer/advisor.js";
-import { defaultModel, freeModel, models } from "../buyer/policy.js";
+import { backupModels, defaultModel, freeModel, models } from "../buyer/policy.js";
 import { finishGuideSignIn, setupGuide } from "../buyer/guide.js";
 import { decideWithKey } from "../buyer/agent.js";
 import { services } from "../buyer/adapters.js";
@@ -15,6 +15,7 @@ import { providers, providerForKey, resetOpenRouterModelsForTest } from "../buye
 import { StubDocument } from "./stub_document.mjs";
 import { StubOption } from "./stub_option.mjs";
 import { Engine } from "../runtime/engine.js";
+import { LlmClient } from "../runtime/llm.js";
 
 const custom={baseUrl:"https://provider.example/v1/chat/completions/",model:"vendor/chat:latest"};
 const input={model:"custom",custom,message:"I commute in the city.",history:[]};
@@ -382,6 +383,70 @@ test("OpenRouter credit and free quota failures give actionable messages without
   await assert.rejects(askGuide({message:"Hello",model:freeModel},null,connectedToken),{message:"Could not reach OpenRouter."});
   api.mock.mockImplementation(async()=>completion(JSON.stringify({kind:"badge",badge:"AWD",comment:connectedToken})));
   await assert.rejects(readWithKey("fixture-image",connectedToken),/valid photo analysis/);
+});
+
+const backups=[...OpenRouterConnect.BACKUP_MODELS];
+const busy=()=>Response.json({error:{code:429,message:connectedToken,metadata:{provider_name:"Google AI Studio"}}},{status:429});
+
+test("only the free model on OpenRouter is sent with backup models, on every path",async t=>{
+  resetOpenRouterModelsForTest();
+  t.after(resetOpenRouterModelsForTest);
+  const bodies=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if (String(url).endsWith("/models")) return Response.json({data:[{id:freeModel},{id:defaultModel}]});
+    bodies.push(JSON.parse(options.body));
+    return completion(JSON.stringify(question));
+  });
+  const message="Hello",onRouter=model=>({baseUrl:OpenRouterConnect.ROUTER,model});
+  await askGuide({message,model:freeModel},null,connectedToken);
+  await askGuide({message,model:"openrouter-other",openRouterModel:freeModel},null,connectedToken);
+  await askGuide({message,model:"custom",custom:onRouter(freeModel)},null,connectedToken);
+  assert.deepEqual(bodies.map(b=>[b.model,b.models]),Array(3).fill([freeModel,backups]));
+  bodies.length=0;
+  await askGuide({message,model:defaultModel},null,connectedToken);
+  await askGuide({message,model:"openrouter-other",openRouterModel:defaultModel},null,connectedToken);
+  await askGuide({message,model:"custom",custom:{...custom,model:freeModel}},null,token);
+  assert.equal(bodies.length,3);
+  assert.ok(bodies.every(b=>!("models" in b)));
+});
+
+test("seller decisions and the agent panel use the same backups",async t=>{
+  const bodies=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    const body=JSON.parse(options.body);
+    bodies.push(body);
+    return body.stream?new Response('data: {"model":"'+backups[0]+'","choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n')
+      :completion('{"action":"stop","reason":"Done."}');
+  });
+  await decideWithKey(freeModel,{allowed:["stop"]},connectedToken);
+  await decideWithKey("custom",{allowed:["stop"]},connectedToken,{baseUrl:OpenRouterConnect.ROUTER,model:freeModel});
+  const messages=[{role:"user",content:"Hi"}];
+  const reply=await new LlmClient({baseUrl:OpenRouterConnect.ROUTER,apiKey:connectedToken}).chat({model:freeModel,messages});
+  assert.equal(reply.model,backups[0]);
+  assert.ok(bodies.every(b=>b.model===freeModel));
+  assert.deepEqual(bodies.map(b=>b.models),[backups,backups,backups]);
+  assert.deepEqual(Object.keys(backupModels),backups);
+  await new LlmClient({baseUrl:OpenRouterConnect.ROUTER,apiKey:connectedToken}).chat({model:defaultModel,messages});
+  await new LlmClient({baseUrl:custom.baseUrl,apiKey:token}).chat({model:freeModel,messages});
+  assert.ok(bodies.slice(3).every(b=>!("models" in b)));
+});
+
+test("the chat names the backup that answered and says when every free model is busy",async t=>{
+  const {mount}=setupUi(t,null);
+  saveTabByokSetup({router:OpenRouterConnect.ROUTER,key:connectedToken});
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json({model:backups[0],choices:[{message:{content:JSON.stringify(question)}}]}));
+  const $=mount();
+  selectChat($,freeModel);
+  assert.match($("privacy").textContent,/NVIDIA logs it/);
+  await sendMessage($);
+  assert.equal($("guideError").textContent,"");
+  assert.equal($("thread").children.at(-1).children[0].textContent,backupModels[backups[0]]);
+  api.mock.mockImplementation(async()=>busy());
+  await sendMessage($);
+  assert.match($("guideError").textContent,/^The free models are busy right now/);
+  assert.ok(!$("guideError").textContent.includes(connectedToken));
+  selectChat($,defaultModel);
+  assert.doesNotMatch($("privacy").textContent,/NVIDIA/);
 });
 
 test("Seller tools block foreign keys before decision and vision requests",async t=>{

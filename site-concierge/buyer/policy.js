@@ -5,6 +5,11 @@ export const budget = 22000;
 export const defaultModel = "qwen/qwen3.8-flash";
 export const openRouterChatUrl = OpenRouterConnect.ROUTER+"/chat/completions";
 export const freeModel = OpenRouterConnect.MODEL;
+// OpenRouter answers with one of these when the free model is busy. They are not in the picker.
+export const backupModels = {
+  "nvidia/nemotron-3.5-super-vl:free":"Nemotron 3.5 Super VL (free)",
+  "nvidia/nemotron-3.5-lightning:free":"Nemotron 3.5 Lightning (free)"
+};
 export const models = {
   "openai/gpt-6-luna":"GPT-6 Luna",
   "meta/muse-ember-1.1":"Muse Ember 1.1",
