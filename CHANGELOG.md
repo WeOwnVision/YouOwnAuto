@@ -5,6 +5,9 @@ Add a line under **Unreleased** with your handle when you change something other
 
 ## Unreleased
 
+### Fixed (the free OpenRouter model)
+- **When Gemma 4 31B (free) is busy, a free backup answers** (`runtime/openrouter-connect.js`, `runtime/llm.js`, `buyer/model-response.js`, `buyer/advisor.js`, `buyer/agent.js`, `buyer/guide.js`). Google's free endpoint often returns HTTP 429 before the visitor's own quota is used. The Guide, Seller tools and the agent panel now send Nemotron 3.5 Super VL and Nemotron 3.5 Lightning (free, both make tool calls) as OpenRouter fallback `models`. The answer shows the name of the model that wrote it. A model the visitor chose is never replaced. The backups share the visitor's free quota (20 requests a minute, 50 a day below 10 credits). NVIDIA logs what its free models get; the privacy line says so. — @hasbitas
+
 ### Changed (Research section of the home page)
 - **One box instead of the brand grid, the model/year/engine picker and the VIN panel** (`index.html`, `script.js`, `styles.css`). It takes a model and year ("cr-v 2019"), several models ("2020 RAV4 vs CR-V"), a VIN, listing text or a site URL; a brand alone opens All models. Brands are still under the stage. — @cankurt225
 - **A short card instead of the long report**: recalls, owner complaints, crash tests, mpg and a photo near the model year; "Full report" opens the model page. A VIN shows the same card with the decoded car and the seller-claim check. The Guide's research opens this card too. The tools return the same data as before. — @cankurt225

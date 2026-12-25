@@ -1,8 +1,8 @@
-import { models, prompt } from "./policy.js";
+import { freeModel, models, prompt } from "./policy.js";
 import { checkKeyHost, normalizeKey, providerConnection, providers } from "./providers.js";
 import { validateProvider } from "./advisor.js";
 import { anthropicBody, anthropicError, anthropicText } from "./anthropic.js";
-import { modelUsage,openRouterError,openRouterOptions,parseModelJson } from "./model-response.js";
+import { modelUsage,openRouterError,openRouterOptions,parseModelJson,providerBusy } from "./model-response.js";
 
 export function decisionMessages(state) {
   const request=state.underUsd===undefined?prompt.replace("SUV",state.bodyStyle || "SUV"):
@@ -49,7 +49,8 @@ export async function decideWithKey(model, state, key, custom) {
   async function post() {
     const body=anthropic
       ?anthropicBody(targetModel,messages)
-      :{model:targetModel,messages,max_tokens:4096,...(isCustom?(jsonMode?{response_format:{type:"json_object"}}:{}):openRouterOptions(targetModel))};
+      :{model:targetModel,messages,max_tokens:4096,...(isCustom && jsonMode?{response_format:{type:"json_object"}}:{}),
+        ...(!isCustom || (isOpenRouter && targetModel===freeModel)?openRouterOptions(targetModel):{})};
     return fetch(endpoint,{
       method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
       signal:AbortSignal.timeout(45000),headers,body:JSON.stringify(body)
@@ -67,7 +68,7 @@ export async function decideWithKey(model, state, key, custom) {
   }
   if (!response.ok) {
     if (anthropic) throw await anthropicError(response);
-    if (isOpenRouter && !isCustom) throw openRouterError(response.status,targetModel);
+    if (isOpenRouter && !isCustom) throw openRouterError(response.status,targetModel,await providerBusy(response));
     throw Error(label+" is unavailable (HTTP "+response.status+").");
   }
   try {

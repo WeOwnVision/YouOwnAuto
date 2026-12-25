@@ -320,6 +320,7 @@ export function setupGuide($,config,openTools,signInResult) {
       privacy.textContent=files.size
         ?"Qwen reads photos, including visible VINs. "+(label || "Your model")+" gets the check summary via OpenRouter. Lookups need approval."
         :"OpenRouter shares recent chat with "+(label || "your chosen model")+". VIN lookups require approval.";
+      if ((otherRouter()?label:picker.value)===freeModel && directChat()) privacy.textContent+=" If Gemma is busy, it goes to NVIDIA’s free Nemotron, and NVIDIA logs it to improve its products.";
       if (otherRouter() && label && !label.endsWith(":free")) privacy.textContent+=" Paid model: needs OpenRouter credits.";
       if (summaryLabel) {
         summaryLabel.textContent=(config?.chat && !otherRouter()?"Hosted":connected?"OpenRouter (connected)":"OpenRouter")+" · "+(label || "choose model");
@@ -816,6 +817,8 @@ export function setupGuide($,config,openTools,signInResult) {
       const reading=cars=>working(cars?"Reading NHTSA and EPA records: "+cars.map(c=>c.year+" "+c.model).join(", "):label+" is thinking");
       const reply=await guideTurn({...request,shown},config,key,record,usedKeys,reading);
       const clarification=guidePlan({...request,records:reply.records})==="clarify";
+      // A backup model may have answered for the busy free model: name the one that did.
+      label=reply.answeredBy || label;
       const answer=replyBubble(reply,label,trace,evidence,display);
       // Beside the chat the boxes come into view; under a phone's chat they wait for "Show on the page".
       const sameCar=(a,b)=>String(a).toLowerCase().replace(/[\s-]+/g,"")===String(b).toLowerCase().replace(/[\s-]+/g,"");

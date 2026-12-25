@@ -197,7 +197,8 @@ Added files:
 - `openrouter-connect.js` runs the Connect with OpenRouter sign-in (OAuth with PKCE). It
   sends the visitor to OpenRouter, checks the reply, swaps the one-time code for a key on
   the visitor's own account, and saves the key like a pasted one. Sites need no app
-  registration.
+  registration. It also names the free backup models that `llm.js` sends with the free
+  default model, so OpenRouter can switch when that model is rate-limited or down.
 - `otari-connect.js` runs the Connect with Otari sign-in (OAuth with PKCE). It sends the
   visitor to otari.ai with the site's origin as its client ID and a suggested spending
   limit and expiry, which the visitor can change on otari.ai's consent screen. It checks

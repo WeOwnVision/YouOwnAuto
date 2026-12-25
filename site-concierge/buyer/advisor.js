@@ -2,8 +2,8 @@ import { BRANDS } from "../data/brands.js";
 import { CATALOG } from "../data/catalog.js";
 import { VehicleResearch } from "../lib/vehicle-research.js";
 import { vinOf } from "../lib/vin-evidence.js";
-import { defaultModel, models } from "./policy.js";
-import { openRouterError, openRouterOptions, parseModelJson } from "./model-response.js";
+import { defaultModel, freeModel, models } from "./policy.js";
+import { backupLabel, openRouterError, openRouterOptions, parseModelJson, providerBusy } from "./model-response.js";
 import { checkOpenRouterModel, isKeyModel, normalizeBaseUrl, normalizeKey, providerConnection, providers } from "./providers.js";
 import { anthropicBody, anthropicError, anthropicText } from "./anthropic.js";
 import { referenceListings } from "./listing-reference.js";
@@ -460,12 +460,13 @@ export async function askGuide({model:choice,openRouterModel,custom,history,mess
   })):history};
   const url=hosted?"./api/buyer/chat":baseUrl+(anthropic?"/messages":"/chat/completions");
   let jsonMode=other || (!!provider && !anthropic);
+  const free=!hosted && model===freeModel && baseUrl===providers.openrouter.baseUrl;
 
   async function requestGuide(turn) {
     const body=hosted?{...turn,model}:anthropic?anthropicBody(model,guideMessages(turn)):
       {model,messages:guideMessages(turn),max_tokens:provider?4096:guideTokenLimit(model)};
     if (jsonMode) body.response_format={type:"json_object"};
-    if (!hosted && !provider && !other) Object.assign(body,openRouterOptions(model));
+    if (free || (!hosted && !provider && !other)) Object.assign(body,openRouterOptions(model));
     async function post() {
       const signal=AbortSignal.timeout(110000);
       let response;
@@ -492,6 +493,7 @@ export async function askGuide({model:choice,openRouterModel,custom,history,mess
     if (!response.ok) {
       if (anthropic) throw await anthropicError(response);
       const detail=hosted?(await response.json().catch(()=>null))?.error:null;
+      if (free) throw openRouterError(response.status,model,await providerBusy(response));
       if (!hosted) void response.body?.cancel().catch(()=>{});
       if (!hosted && !provider) throw openRouterError(response.status,model);
       throw Error(detail || (provider?"Your provider":models[model])+" is unavailable (HTTP "+response.status+").");
@@ -499,7 +501,9 @@ export async function askGuide({model:choice,openRouterModel,custom,history,mess
     try {
       const data=await response.json();
       if (hosted) return data;
-      return parseGuide(anthropic?anthropicText(data):data.choices[0].message.content,turn,token);
+      const reply=parseGuide(anthropic?anthropicText(data):data.choices[0].message.content,turn,token);
+      const answeredBy=free?backupLabel(model,data.model):"";
+      return answeredBy?{...reply,answeredBy}:reply;
     } catch {
       if (signal.aborted) throw Error("The request timed out.");
       throw Error("The chat model did not return a valid JSON response. Try another model.");
@@ -517,5 +521,6 @@ export async function askGuide({model:choice,openRouterModel,custom,history,mess
     const rewrite=await requestGuide({...input,previousReply:historyText(answer)});
     if (!recommend || rewrite.cars.length) answer=rewrite;
   }
-  return conversationReply(input,answer);
+  const reply=conversationReply(input,answer);
+  return answer.answeredBy?{...reply,answeredBy:answer.answeredBy}:reply;
 }

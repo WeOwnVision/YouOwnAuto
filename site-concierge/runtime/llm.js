@@ -2,6 +2,7 @@
 // Changed by agentic-web. See README.md in this folder for what changed.
 
 import { assertModelForRouter, normalizeModelName } from "./model.js";
+import { OpenRouterConnect } from "./openrouter-connect.js";
 import { ProviderError } from "./provider-error.js";
 import { ProviderHttpError } from "./provider-http-error.js";
 
@@ -91,6 +92,7 @@ export class LlmClient {
       model,
       messages,
       stream: true,
+      ...OpenRouterConnect.fallbackFields(model, this.baseUrl),
     };
     if (tools && tools.length) {
       body.tools = tools;
