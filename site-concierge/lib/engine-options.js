@@ -53,7 +53,7 @@ export async function engineOptions({make,model,year}) {
   const engines=new Map();
   rows.forEach(([,hp,liters,cylinders,trans,gears,,cityLab,highwayLab],i)=>{
     if (!matches.has(names[i]) || !Number.isFinite(liters) || !Number.isFinite(hp)) return;
-    const kind=!liters?"Electric":/\bPHEV\b|plug.in hybrid/i.test(names[i])?"PHEV":
+    const kind=!liters?"Electric":/\bPHEV\b|plug.in hybrid|\bREX\b/i.test(names[i])?"PHEV":
       /hybrid|\b[FM]?HEV\b/i.test(names[i])?"Hybrid":"";
     const size=liters?liters.toFixed(1)+" L":"Electric";
     const label=[size,liters?kind:"",hp?hp+" hp":""].filter(Boolean).join(" · ");
@@ -65,7 +65,10 @@ export async function engineOptions({make,model,year}) {
     // Lab results of every tested configuration of this engine (electric cars have none).
     if (liters && cityLab>0 && highwayLab>0) {entry.city.push(cityLab);entry.highway.push(highwayLab);}
   });
-  return [...engines.values()].map(({gearboxes,city,highway,...engine})=>({...engine,
+  // Without a believable power in EPA's list (hp 0), an engine only stands in when no other of its size has one.
+  const all=[...engines.values()];
+  const known=all.filter(e=>e.hp || !all.some(o=>o.hp && o.liters===e.liters && o.kind===e.kind));
+  return known.map(({gearboxes,city,highway,...engine})=>({...engine,
     transmission:[...gearboxes].sort((a,b)=>b[1]-a[1])[0]?.[0] || "",
     mpg:labelMpg(year,median(city),median(highway))}))
     .sort((a,b)=>a.liters-b.liters || a.hp-b.hp);

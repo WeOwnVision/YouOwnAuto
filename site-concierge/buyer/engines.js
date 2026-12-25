@@ -20,19 +20,21 @@ function decode([liters, cylinders, hp, kind, box, mpg], rank, count) {
   const [city, highway, combined] = Array.isArray(mpg) ? mpg : [];
   const size = kind === "E" ? "Electric" : `${liters.toFixed(1)} L${cylinders ? " " + cylinders + "-cyl" : ""}${kind ? " " + fuel.toLowerCase() : ""}`;
   return {
-    liters, cylinders, hp, fuel, kind, rank: count > 1 ? rank / (count - 1) : 0.5,
+    // EPA lists no believable power for some cars (0 in the data).
+    liters, cylinders, hp: hp || null, fuel, kind, rank: hp && count > 1 ? rank / (count - 1) : 0.5,
     transmission: gearbox(box || "A", kind === "E"),
-    label: `${size} · ${hp} hp`,
+    label: hp ? `${size} · ${hp} hp` : size,
     // EPA lab tests through EPA's label equations. For a plug-in hybrid: running on gasoline.
     mpg: combined ? { city, highway, combined, litersPer100km: litersPer100km(combined) } : null
   };
 }
 
-/** Engines EPA tested for the model year, lowest power first. Empty when the model has none. */
+/** Engines EPA tested for the model year, lowest power first, unknown power last. Empty when the model has none. */
 export function enginesFor(make, model, year) {
   const run = ENGINES[`${make}|${model}`]?.find(([from, to]) => year >= from && year <= to);
   if (!run) return [];
-  const rows = [...run[2]].sort((a, b) => a[2] - b[2]);
+  const power = row => row[2] || Number.MAX_VALUE;
+  const rows = [...run[2]].sort((a, b) => power(a) - power(b));
   return rows.map((row, i) => decode(row, i, rows.length));
 }
 
